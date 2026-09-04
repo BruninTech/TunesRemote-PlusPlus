@@ -25,344 +25,395 @@
 
 package org.tunesremote;
 
-import java.lang.ref.SoftReference;
-import java.util.HashMap;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Map;
-
-import org.tunesremote.daap.Library;
-import org.tunesremote.daap.RequestHelper;
-import org.tunesremote.daap.Response;
-import org.tunesremote.daap.Session;
-import org.tunesremote.util.ThreadExecutor;
-
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.os.AsyncTask;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.IBinder;
-import android.os.Message;
+import android.os.*;
+import android.util.DisplayMetrics;
 import android.util.Log;
-import android.view.ContextMenu;
-import android.view.LayoutInflater;
-import android.view.MenuItem;
+import android.util.SparseArray;
+import android.view.*;
 import android.view.MenuItem.OnMenuItemClickListener;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.AdapterView;
+import android.view.animation.Animation;
+import android.view.animation.AnimationUtils;
+import android.widget.*;
 import android.widget.AdapterView.OnItemClickListener;
-import android.widget.BaseAdapter;
-import android.widget.ImageView;
-import android.widget.ListView;
-import android.widget.TextView;
+import org.tunesremote.daap.Library;
+import org.tunesremote.daap.RequestHelper;
+import org.tunesremote.daap.Response;
+import org.tunesremote.daap.Session;
+import org.tunesremote.util.ThreadExecutor;
+
+import java.lang.ref.SoftReference;
+import java.util.LinkedList;
+import java.util.List;
 
 public class AlbumsActivity extends BaseBrowseActivity {
 
-   public final static String TAG = AlbumsActivity.class.toString();
+	public final static String TAG = AlbumsActivity.class.toString();
 
-   protected BackendService backend;
-   protected Session session;
-   protected Library library;
-   protected ListView list;
-   protected AlbumsAdapter adapter;
-   protected String artist;
-   protected Bitmap blank;
+	protected BackendService backend;
+	protected Session session;
+	protected Library library;
+	protected ListView list;
+	protected AlbumsAdapter adapter;
+	protected String artist;
+	protected Bitmap blank;
+	protected Animation fadeUp;
 
-   public ServiceConnection connection = new ServiceConnection() {
-      public void onServiceConnected(ComponentName className, IBinder service) {
-         try {
-            backend = ((BackendService.BackendBinder) service).getService();
-            session = backend.getSession();
+	protected int imageSize = 55;
 
-            if (session == null)
-               return;
+	public ServiceConnection connection = new ServiceConnection() {
+		public void onServiceConnected(ComponentName className,
+		                               final IBinder service) {
+			ThreadExecutor.runTask(new Runnable() {
 
-            adapter.results.clear();
+				public void run() {
+					try {
+						backend = ((BackendService.BackendBinder) service)
+								.getService();
+						session = backend.getSession();
 
-            // begin search now that we have a backend
-            library = new Library(session);
-            ThreadExecutor.runTask(new Runnable() {
-               public void run() {
-                  library.readAlbums(adapter, artist);
-               }
-            });
-         } catch (Exception e) {
-            Log.e(TAG, "onServiceConnected:" + e.getMessage());
-         }
+						if (session == null)
+							return;
 
-      }
+						adapter.results.clear();
 
-      public void onServiceDisconnected(ComponentName className) {
-         backend = null;
-         session = null;
+						// begin search now that we have a backend
+						library = new Library(session);
+						library.readAlbums(adapter, artist);
+					} catch (Exception e) {
+						Log.e(TAG, "onServiceConnected:" + e.getMessage());
+					}
+				}
 
-      }
-   };
+			});
 
-   public Handler resultsUpdated = new Handler() {
-      @Override
-      public void handleMessage(Message msg) {
-         adapter.notifyDataSetChanged();
-      }
-   };
+		}
 
-   @Override
-   public void onStart() {
-      super.onStart();
-      this.bindService(new Intent(this, BackendService.class), connection, Context.BIND_AUTO_CREATE);
+		public void onServiceDisconnected(ComponentName className) {
+			backend = null;
+			session = null;
 
-   }
+		}
+	};
 
-   @Override
-   public void onStop() {
-      super.onStop();
-      this.unbindService(connection);
+	public Handler resultsUpdated = new Handler() {
+		@Override
+		public void handleMessage(Message msg) {
+			adapter.notifyDataSetChanged();
+		}
+	};
 
-   }
+	@Override
+	public void onStart() {
+		super.onStart();
+		this.bindService(new Intent(this, BackendService.class), connection,
+				Context.BIND_AUTO_CREATE);
 
-   @Override
-   public void onCreate(Bundle savedInstanceState) {
-      super.onCreate(savedInstanceState);
-      setContentView(R.layout.gen_list);
+	}
 
-      ((TextView) this.findViewById(android.R.id.empty)).setText(R.string.albums_empty);
+	@Override
+	public void onStop() {
+		super.onStop();
+		this.unbindService(connection);
 
-      this.artist = this.getIntent().getStringExtra(Intent.EXTRA_TITLE);
-      this.list = this.getListView();
-      this.adapter = new AlbumsAdapter(this);
-      this.setListAdapter(adapter);
+	}
 
-      this.registerForContextMenu(this.getListView());
+	@Override
+	public void onCreate(Bundle savedInstanceState) {
+		super.onCreate(savedInstanceState);
+		setContentView(R.layout.gen_list);
 
-      this.getListView().setOnItemClickListener(new OnItemClickListener() {
-         public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-            try {
-               // launch activity to browse track details for this albums
-               if (position == 0) {
-                  Intent intent = new Intent(AlbumsActivity.this, TracksActivity.class);
-                  intent.putExtra(Intent.EXTRA_TITLE, "");
-                  intent.putExtra("Artist", AlbumsActivity.this.artist);
-                  intent.putExtra("AllAlbums", true);
-                  AlbumsActivity.this.startActivityForResult(intent, 1);
-               } else {
-                  final Response resp = (Response) adapter.getItem(position);
-                  final String albumid = resp.getNumberString("mper");
+		this.artist = this.getIntent().getStringExtra(Intent.EXTRA_TITLE);
+		this.list = this.getListView();
+		this.adapter = new AlbumsAdapter(this);
+		this.setListAdapter(adapter);
 
-                  Intent intent = new Intent(AlbumsActivity.this, TracksActivity.class);
-                  intent.putExtra(Intent.EXTRA_TITLE, albumid);
-                  intent.putExtra("Artist", AlbumsActivity.this.artist);
-                  intent.putExtra("AllAlbums", false);
-                  AlbumsActivity.this.startActivityForResult(intent, 1);
-               }
-            } catch (Exception e) {
-               Log.w(TAG, "onCreate:" + e.getMessage());
-            }
+		((TextView) this.findViewById(android.R.id.empty))
+				.setText(R.string.albums_empty);
 
-         }
-      });
+		DisplayMetrics outMetrics = new DisplayMetrics();
+		getWindowManager().getDefaultDisplay().getMetrics(outMetrics);
+		imageSize = outMetrics.densityDpi * 55;
+		if (imageSize > 110) {
+			imageSize = 110;
+		}
 
-   }
+		fadeUp = AnimationUtils.loadAnimation(this, R.anim.fade_up);
 
-   @Override
-   public void onCreateContextMenu(ContextMenu menu, View v, ContextMenu.ContextMenuInfo menuInfo) {
+		this.registerForContextMenu(this.getListView());
 
-      final AdapterView.AdapterContextMenuInfo info = (AdapterView.AdapterContextMenuInfo) menuInfo;
+		this.getListView().setOnItemClickListener(new OnItemClickListener() {
+			public void onItemClick(AdapterView<?> parent, View view,
+			                        int position, long id) {
+				try {
+					// launch activity to browse track details for this albums
+					if (position == 0) {
+						Intent intent = new Intent(AlbumsActivity.this,
+								TracksActivity.class);
+						intent.putExtra(Intent.EXTRA_TITLE, "");
+						intent.putExtra("Artist", AlbumsActivity.this.artist);
+						intent.putExtra("AllAlbums", true);
+						AlbumsActivity.this.startActivityForResult(intent, 1);
+					} else {
+						final Response resp = (Response) adapter
+								.getItem(position);
+						final String albumid = resp.getNumberString("mper");
 
-      try {
-         if (info.position > 0) {
-            // create context menu to play entire artist
-            final Response resp = (Response) adapter.getItem(info.position);
-            menu.setHeaderTitle(resp.getString("minm"));
-            final String albumid = resp.getNumberString("mper");
+						Intent intent = new Intent(AlbumsActivity.this,
+								TracksActivity.class);
+						intent.putExtra(Intent.EXTRA_TITLE, albumid);
+						intent.putExtra("minm", resp.getString("minm"));
+						intent.putExtra("miid",
+								Long.valueOf(resp.getNumberLong("miid"))
+										.intValue());
+						intent.putExtra("Artist", AlbumsActivity.this.artist);
+						intent.putExtra("AllAlbums", false);
+						AlbumsActivity.this.startActivityForResult(intent, 1);
+					}
+				} catch (Exception e) {
+					Log.w(TAG, "onCreate:" + e.getMessage());
+				}
 
-            final MenuItem play = menu.add(R.string.albums_menu_play);
-            play.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-               public boolean onMenuItemClick(MenuItem item) {
-                  session.controlPlayAlbum(albumid, 0);
-                  AlbumsActivity.this.setResult(RESULT_OK, new Intent());
-                  AlbumsActivity.this.finish();
-                  return true;
-               }
-            });
+			}
+		});
 
-            final MenuItem queue = menu.add(R.string.albums_menu_queue);
-            queue.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-               public boolean onMenuItemClick(MenuItem item) {
-                  session.controlQueueAlbum(albumid);
-                  AlbumsActivity.this.setResult(RESULT_OK, new Intent());
-                  AlbumsActivity.this.finish();
-                  return true;
-               }
-            });
+	}
 
-            final MenuItem browse = menu.add(R.string.albums_menu_browse);
-            browse.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-               public boolean onMenuItemClick(MenuItem item) {
-                  Intent intent = new Intent(AlbumsActivity.this, TracksActivity.class);
-                  intent.putExtra(Intent.EXTRA_TITLE, albumid);
-                  intent.putExtra("Artist", AlbumsActivity.this.artist);
-                  intent.putExtra("AllAlbums", false);
-                  AlbumsActivity.this.startActivityForResult(intent, 1);
+	@Override
+	public void onCreateContextMenu(ContextMenu menu, View v,
+	                                ContextMenu.ContextMenuInfo menuInfo) {
 
-                  return true;
-               }
+		final AdapterView.AdapterContextMenuInfo info = (AdapterView.AdapterContextMenuInfo) menuInfo;
 
-            });
-         }
-      } catch (Exception e) {
-         Log.w(TAG, "onCreateContextMenu:" + e.getMessage());
-      }
+		try {
+			if (info.position > 0) {
+				// create context menu to play entire artist
+				final Response resp = (Response) adapter.getItem(info.position);
+				menu.setHeaderTitle(resp.getString("minm"));
+				final String albumid = resp.getNumberString("mper");
 
-   }
+				final MenuItem play = menu.add(R.string.albums_menu_play);
+				play.setOnMenuItemClickListener(new OnMenuItemClickListener() {
+					public boolean onMenuItemClick(MenuItem item) {
+						session.controlPlayAlbum(albumid, 0);
+						AlbumsActivity.this.setResult(RESULT_OK, new Intent());
+						AlbumsActivity.this.finish();
+						return true;
+					}
+				});
 
-   public class AlbumsAdapter extends BaseAdapter implements TagListener {
+				final MenuItem queue = menu.add(R.string.albums_menu_queue);
+				queue.setOnMenuItemClickListener(new OnMenuItemClickListener() {
+					public boolean onMenuItemClick(MenuItem item) {
+						session.controlQueueAlbum(albumid);
+						AlbumsActivity.this.setResult(RESULT_OK, new Intent());
+						AlbumsActivity.this.finish();
+						return true;
+					}
+				});
 
-      protected Context context;
-      protected LayoutInflater inflater;
-      protected final List<Response> results = new LinkedList<Response>();
+				final MenuItem browse = menu.add(R.string.albums_menu_browse);
+				browse.setOnMenuItemClickListener(new OnMenuItemClickListener() {
+					public boolean onMenuItemClick(MenuItem item) {
+						Intent intent = new Intent(AlbumsActivity.this,
+								TracksActivity.class);
+						intent.putExtra(Intent.EXTRA_TITLE, albumid);
+						intent.putExtra("Artist", AlbumsActivity.this.artist);
+						intent.putExtra("AllAlbums", false);
+						AlbumsActivity.this.startActivityForResult(intent, 1);
 
-      public AlbumsAdapter(Context context) {
-         this.context = context;
-         this.inflater = (LayoutInflater) context.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
+						return true;
+					}
 
-      }
+				});
+			}
+		} catch (Exception e) {
+			Log.w(TAG, "onCreateContextMenu:" + e.getMessage());
+		}
 
-      public void foundTag(String tag, Response resp) {
-         // add a found search result to our list
-         if (resp.containsKey("minm"))
-            results.add(resp);
-      }
+	}
 
-      public void searchDone() {
-         resultsUpdated.removeMessages(-1);
-         resultsUpdated.sendEmptyMessage(-1);
-      }
+	public class AlbumsAdapter extends BaseAdapter implements TagListener {
 
-      public Object getItem(int position) {
-         if (position == 0)
-            return null;
-         else
-            return results.get(position - 1);
-      }
+		protected Context context;
+		protected LayoutInflater inflater;
+		protected final List<Response> results = new LinkedList<Response>();
 
-      @Override
-      public boolean hasStableIds() {
-         return true;
-      }
+		public AlbumsAdapter(Context context) {
+			this.context = context;
+			this.inflater = (LayoutInflater) context
+					.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
 
-      public int getCount() {
-         return results.size() + 1;
-      }
+		}
 
-      public long getItemId(int position) {
-         return position;
-      }
+		public void foundTag(String tag, final Response resp) {
+			if (resp == null) {
+				return;
+			}
 
-      public View getView(int position, View convertView, ViewGroup parent) {
+			runOnUiThread(new Runnable() {
 
-         try {
-            if (position == 0) {
-               // if (convertView == null)
-               convertView = inflater.inflate(R.layout.item_artist, parent, false);
-               ((TextView) convertView.findViewById(android.R.id.text1)).setText("All");
-            } else {
-               // if (convertView == null)
-               convertView = this.inflater.inflate(R.layout.item_album, parent, false);
-               Response child = (Response) this.getItem(position);
-               String title = child.getString("minm");
-               String caption = AlbumsActivity.this.getResources().getString(R.string.albums_album_caption, child.getNumberLong("mimc"));
+				public void run() {
+					// add a found search result to our list
+					if (resp.containsKey("minm"))
+						results.add(resp);
+				}
 
-               ((TextView) convertView.findViewById(android.R.id.text1)).setText(title);
-               ((TextView) convertView.findViewById(android.R.id.text2)).setText(caption);
+			});
+		}
 
-               // go load image art
-               ((ImageView) convertView.findViewById(android.R.id.icon)).setImageBitmap(blank);
-               new LoadPhotoTask().execute(Integer.valueOf(position), Integer.valueOf((int) child.getNumberLong("miid")));
-            }
-         } catch (Exception e) {
-            Log.w(TAG, "getView:" + e.getMessage());
-         }
+		public void searchDone() {
+			resultsUpdated.removeMessages(-1);
+			resultsUpdated.sendEmptyMessage(-1);
+		}
 
-         return convertView;
+		public Object getItem(int position) {
+			if (position == 0)
+				return null;
+			else
+				return results.get(position - 1);
+		}
 
-      }
+		@Override
+		public boolean hasStableIds() {
+			return true;
+		}
 
-   }
+		public int getCount() {
+			return results.size() + 1;
+		}
 
-   protected Map<Integer, SoftReference<Bitmap>> memcache = new HashMap<Integer, SoftReference<Bitmap>>();
+		public long getItemId(int position) {
+			return position;
+		}
 
-   private class LoadPhotoTask extends AsyncTask<Object, Void, Object[]> {
-      @Override
-      public Object[] doInBackground(Object... params) {
+		public View getView(int position, View convertView, ViewGroup parent) {
 
-         Integer position = (Integer) params[0];
-         Integer itemid = (Integer) params[1];
+			try {
+				if (position == 0) {
+					// if (convertView == null)
+					convertView = inflater.inflate(R.layout.item_artist,
+							parent, false);
+					((TextView) convertView.findViewById(android.R.id.text1))
+							.setText("All");
+				} else {
+					// if (convertView == null)
+					convertView = this.inflater.inflate(R.layout.item_album,
+							parent, false);
+					Response child = (Response) this.getItem(position);
+					String title = child.getString("minm");
+					String caption = AlbumsActivity.this.getResources()
+							.getString(R.string.albums_album_caption,
+									child.getNumberLong("mimc"));
 
-         Bitmap bitmap = null;
-         try {
+					((TextView) convertView.findViewById(android.R.id.text1))
+							.setText(title);
+					((TextView) convertView.findViewById(android.R.id.text2))
+							.setText(caption);
 
-            // first check if we have an in-memory cache of this bitmap
-            if (memcache.containsKey(itemid)) {
-               bitmap = memcache.get(itemid).get();
-            }
+					// go load image art
+					((ImageView) convertView.findViewById(android.R.id.icon))
+							.setImageBitmap(blank);
+					new LoadPhotoTask().execute(Integer.valueOf(position),
+							Integer.valueOf((int) child.getNumberLong("miid")));
+				}
+			} catch (Exception e) {
+				Log.w(TAG, "getView:" + e.getMessage());
+			}
 
-            if (bitmap != null) {
-               Log.d(TAG, String.format("MEMORY cache hit for %s", itemid.toString()));
-            } else {
+			return convertView;
 
-               // fetch the album cover from itunes
-               byte[] raw = RequestHelper.request(String.format("%s/databases/%d/groups/%d/extra_data/artwork?session-id=%s&mw=55&mh=55&group-type=albums",
-                        session.getRequestBase(), session.databaseId, itemid, session.sessionId), false);
-               bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+		}
 
-               // if SOMEHOW (404, etc) this image was still null, then
-               // save as
-               // blank
-               if (bitmap == null)
-                  bitmap = blank;
+	}
 
-               // try removing any stale references
-               memcache.remove(itemid);
-               memcache.put(itemid, new SoftReference<Bitmap>(bitmap));
-            }
-         } catch (Exception e) {
-            Log.w(TAG, "LoadPhotoTask:" + e.getMessage());
-         }
+	protected SparseArray<SoftReference<Bitmap>> memcache = new SparseArray<SoftReference<Bitmap>>();
 
-         return new Object[] { position, bitmap };
-      }
+	private class LoadPhotoTask extends AsyncTask<Object, Void, Object[]> {
+		@Override
+		public Object[] doInBackground(Object... params) {
 
-      @Override
-      protected void onPostExecute(Object[] result) {
-         // update gui to show the newly-fetched albumart
-         int position = ((Integer) result[0]).intValue();
-         Bitmap bitmap = (Bitmap) result[1];
+			Integer position = (Integer) params[0];
+			Integer itemid = (Integer) params[1];
 
-         // skip if bitmap wasnt found
-         if (bitmap == null)
-            return;
+			Bitmap bitmap = null;
+			try {
 
-         try {
-            // skip updating this item if outside of bounds
-            if (position < list.getFirstVisiblePosition() || position > list.getLastVisiblePosition())
-               return;
+				// first check if we have an in-memory cache of this bitmap
+				if (memcache.get(itemid) != null) {
+					bitmap = memcache.get(itemid).get();
+				}
 
-            // find actual position and update view
-            int visible = position - list.getFirstVisiblePosition();
-            View view = list.getChildAt(visible);
-            ((ImageView) view.findViewById(android.R.id.icon)).setImageBitmap(bitmap);
+				if (bitmap != null) {
+					Log.d(TAG,
+							String.format("MEMORY cache hit for %s",
+									itemid.toString()));
+				} else {
 
-         } catch (Exception e) {
-            // we probably ran into an item thats now collapsed, just ignore
-            Log.d(TAG, "end:" + e.getMessage());
-         }
-      }
-   }
+					// fetch the album cover from itunes
+					byte[] raw = RequestHelper.request(String.format(
+							"%s/databases/%d/groups/%d/extra_data/artwork?session-id=%s&mw="
+									+ imageSize + "&mh=" + imageSize
+									+ "&group-type=albums",
+							session.getRequestBase(), session.databaseId,
+							itemid, session.sessionId), false);
+					bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+
+					// if SOMEHOW (404, etc) this image was still null, then
+					// save as
+					// blank
+					if (bitmap == null)
+						bitmap = blank;
+
+					// try removing any stale references
+					memcache.remove(itemid);
+					memcache.put(itemid, new SoftReference<Bitmap>(bitmap));
+				}
+			} catch (Exception e) {
+				Log.w(TAG, "LoadPhotoTask:" + e.getMessage());
+			}
+
+			return new Object[]{position, bitmap};
+		}
+
+		@Override
+		protected void onPostExecute(Object[] result) {
+			try {
+				if (result == null) {
+					return;
+				}
+				// update gui to show the newly-fetched albumart
+				final int position = ((Integer) result[0]).intValue();
+				final Bitmap bitmap = (Bitmap) result[1];
+
+				// skip if bitmap wasnt found
+				if (bitmap == null)
+					return;
+
+				// skip updating this item if outside of bounds
+				if (position < list.getFirstVisiblePosition()
+						|| position > list.getLastVisiblePosition())
+					return;
+
+				// find actual position and update view
+				int visible = position - list.getFirstVisiblePosition();
+				View view = list.getChildAt(visible);
+				ImageView v = (ImageView) view.findViewById(android.R.id.icon);
+				v.setVisibility(View.INVISIBLE);
+				v.setImageBitmap(bitmap);
+				v.startAnimation(AnimationUtils.loadAnimation(
+						AlbumsActivity.this, R.anim.fade_up));
+
+			} catch (Exception e) {
+				// we probably ran into an item thats now collapsed, just ignore
+				Log.d(TAG, "end:" + e.getMessage());
+			}
+		}
+	}
 
 }

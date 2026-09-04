@@ -1,22 +1,22 @@
 /*
     TunesRemote+ - http://code.google.com/p/tunesremote-plus/
-    
+
     Copyright (C) 2008 Jeffrey Sharkey, http://jsharkey.org/
     Copyright (C) 2010 TunesRemote+, http://code.google.com/p/tunesremote-plus/
-    
+
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
     the Free Software Foundation, either version 3 of the License, or
     (at your option) any later version.
-    
+
     This program is distributed in the hope that it will be useful,
     but WITHOUT ANY WARRANTY; without even the implied warranty of
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
     GNU General Public License for more details.
-    
+
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
-    
+
     The Initial Developer of the Original Code is Jeffrey Sharkey.
     Portions created by Jeffrey Sharkey are
     Copyright (C) 2008. Jeffrey Sharkey, http://jsharkey.org/
@@ -25,38 +25,56 @@
 
 package org.tunesremote;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import org.tunesremote.daap.Response;
 import org.tunesremote.daap.Session;
 import org.tunesremote.daap.Speaker;
 import org.tunesremote.daap.Status;
+import org.tunesremote.util.Helper;
+import org.tunesremote.util.NotificationService;
+import org.tunesremote.util.ThreadExecutor;
 
+import android.annotation.SuppressLint;
+import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.SharedPreferences.Editor;
+import android.content.res.Configuration;
+import android.gesture.Gesture;
+import android.gesture.GestureLibraries;
+import android.gesture.GestureLibrary;
+import android.gesture.GestureOverlayView;
+import android.gesture.Prediction;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LevelListDrawable;
+import android.graphics.drawable.TransitionDrawable;
+import android.os.Build;
+import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Message;
 import android.os.Vibrator;
 import android.preference.PreferenceManager;
+import android.provider.MediaStore;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuItem;
-import android.view.MenuItem.OnMenuItemClickListener;
 import android.view.View;
 import android.view.View.OnClickListener;
 import android.view.ViewGroup;
@@ -68,17 +86,18 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.RatingBar;
-import android.widget.RatingBar.OnRatingBarChangeListener;
+import android.widget.RelativeLayout;
 import android.widget.SeekBar;
 import android.widget.SeekBar.OnSeekBarChangeListener;
 import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Main activity of TunesRemote. This controls the player and drives all the other activities.
- * <p>
+ * Main activity of TunesRemote. This controls the player and drives all the
+ * other activities.
+ * <p/>
  */
-public class ControlActivity extends Activity {
+public class ControlActivity extends Activity implements GestureOverlayView.OnGesturePerformedListener {
 
    public final static String TAG = ControlActivity.class.toString();
 
@@ -90,36 +109,39 @@ public class ControlActivity extends Activity {
    // keep volume cache for 10 seconds
    public final static long CACHE_TIME = 10000;
    public final static String EULA = "eula";
+   public final static int RESULT_CODE_NOWPLAYINGPLAYLIST = 100;
 
    protected static BackendService backend;
    protected static Session session;
    protected static Status status;
-   protected String showingAlbumId = null;
+   protected String showingAlbumId, artScale = null;
    protected RatingBar ratingBar;
+   protected RelativeLayout ratingBox;
    protected TextView trackName, trackArtist, trackAlbum, seekPosition, seekRemain;
    protected SeekBar seekBar;
    protected ImageView coverImage;
-   protected ImageButton controlPrev, controlPause, controlNext;
+   protected ImageButton controlPrev, controlPause, controlNext, controlShuffle, controlRepeat;
    protected View volume;
    protected ProgressBar volumeBar;
+   protected GestureOverlayView gestures;
    protected Toast volumeToast;
    protected FadeView fadeview;
    protected Toast shuffleToast;
    protected Toast repeatToast;
-   protected MenuItem repeat;
-   protected MenuItem shuffle;
-   protected MenuItem speakersMenuItem;
-   protected boolean dragging = false, agreed = false, autoPause = false, stayConnected = false, fadeDetails = true, fadeUpNew = true, vibrate = true,
-            cropImage = true, fullScreen = true, ignoreNextTick = false;
+   protected GestureLibrary gestureLib;
+   protected boolean dragging = false, agreed = false, autoPause = false, fadeDetails = true, fadeUpNew = true,
+            vibrate = true, cropImage = true, fullScreen = true, ignoreNextTick = false, showRatingBox = true,
+            showToast = true, invertGestures = false, ignoreArtScale = false;
    protected Vibrator vibrator;
    protected SharedPreferences prefs;
    protected long cachedTime = -1;
    protected long cachedVolume = -1;
+   protected LevelListDrawable shuffle, repeat, play;
 
    /**
     * List of available speakers
     */
-   protected List<Speaker> speakers;
+   protected final static List<Speaker> SPEAKERS = new ArrayList<Speaker>();
 
    /**
     * Instance of the speaker list adapter used in the speakers dialog
@@ -127,44 +149,54 @@ public class ControlActivity extends Activity {
    protected SpeakersAdapter speakersAdapter;
 
    public ServiceConnection connection = new ServiceConnection() {
-      public void onServiceConnected(ComponentName className, IBinder service) {
-         try {
-            backend = ((BackendService.BackendBinder) service).getService();
-            SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(ControlActivity.this);
-            backend.setPrefs(settings);
+      public void onServiceConnected(ComponentName className, final IBinder service) {
 
-            if (!agreed)
-               return;
+         ThreadExecutor.runTask(new Runnable() {
 
-            Log.w(TAG, "onServiceConnected");
+            public void run() {
+               try {
+                  backend = ((BackendService.BackendBinder) service).getService();
+                  SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(ControlActivity.this);
+                  backend.setPrefs(settings);
 
-            session = backend.getSession();
-            if (session == null) {
-               // we could not connect with library, so launch picker
-               ControlActivity.this.startActivityForResult(new Intent(ControlActivity.this, LibraryActivity.class), 1);
+                  if (!agreed)
+                     return;
 
-            } else {
-               // for some reason we are not correctly disposing of the session
-               // threads we create so we purge any existing ones before creating a
-               // new one
-               status = session.singletonStatus(statusUpdate);
-               status.updateHandler(statusUpdate);
+                  Log.w(TAG, "onServiceConnected");
 
-               // push update through to make sure we get updated
-               statusUpdate.sendEmptyMessage(Status.UPDATE_TRACK);
+                  session = backend.getSession();
+                  if (session == null) {
+                     // we could not connect with library, so launch
+                     // picker
+                     ControlActivity.this.startActivityForResult(
+                              new Intent(ControlActivity.this, LibraryActivity.class), 1);
+
+                  } else {
+                     // for some reason we are not correctly disposing of
+                     // the session threads we create so we purge any
+                     // existing ones before creating a new one
+                     status = session.singletonStatus(statusUpdate);
+                     status.updateHandler(statusUpdate);
+
+                     // push update through to make sure we get updated
+                     statusUpdate.sendEmptyMessage(Status.UPDATE_SPEAKERS);
+                     statusUpdate.sendEmptyMessage(Status.UPDATE_TRACK);
+
+                     if (settings.getBoolean("notification", false))
+                        ControlActivity.this.startService(new Intent(ControlActivity.this, NotificationService.class));
+                  }
+               } catch (Throwable e) {
+                  Log.e(TAG, "onServiceConnected:" + e);
+               }
             }
-         } catch (Exception e) {
-            Log.e(TAG, "onServiceConnected:" + e.getMessage());
-         }
+         });
 
       }
 
       public void onServiceDisconnected(ComponentName className) {
          // make sure we clean up our handler-specific status
          Log.w(TAG, "onServiceDisconnected");
-
          status.updateHandler(null);
-
          backend = null;
          status = null;
       }
@@ -181,35 +213,42 @@ public class ControlActivity extends Activity {
             trackArtist.setText(status.getTrackArtist());
             trackAlbum.setText(status.getTrackAlbum());
 
-            // Set to invisible until rating is known
-            ratingBar.setVisibility(RatingBar.INVISIBLE);
-
             // fade new details up if requested
             if (fadeUpNew)
                fadeview.keepAwake();
 
          case Status.UPDATE_COVER:
-
             boolean forced = (msg.what == Status.UPDATE_COVER);
-            boolean shouldUpdate = (status.albumId != showingAlbumId) && !status.coverEmpty;
+            boolean shouldUpdate = (!status.albumId.equals(showingAlbumId)) && !status.coverEmpty;
             if (forced)
                shouldUpdate = true;
 
             // only update coverart if different than already shown
-            Log.d(TAG, String.format("Artwork for albumid=%s, value=%s, what=%d", status.albumId, status.coverCache, msg.what));
+            Log.d(TAG, String.format("Artwork for albumid=%s, value=%s, what=%d", status.albumId, status.coverCache,
+                     msg.what));
             if (shouldUpdate) {
                if (status.coverEmpty) {
                   // fade down if no coverart
                   coverImage.setImageDrawable(new ColorDrawable(Color.BLACK));
                } else if (status.coverCache != null) {
                   // fade over to new coverart
-                  coverImage.setImageDrawable(new BitmapDrawable(status.coverCache));
+                  Drawable one = coverImage.getDrawable();
+                  if (one != null) {
+                     TransitionDrawable trans = new TransitionDrawable(new Drawable[] { one,
+                              new BitmapDrawable(getResources(), status.coverCache) });
+                     coverImage.setImageDrawable(trans);
+                     trans.startTransition(1000);
+                  } else {
+                     coverImage.setImageDrawable(new BitmapDrawable(getResources(), status.coverCache));
+                  }
+                  one = null;
                }
                showingAlbumId = status.albumId;
             }
+
          case Status.UPDATE_STATE:
-            controlPause.setImageResource((status.getPlayStatus() == Status.STATE_PLAYING) ? android.R.drawable.ic_media_pause
-                     : android.R.drawable.ic_media_play);
+            controlPause.setImageResource((status.getPlayStatus() == Status.STATE_PLAYING) ? R.drawable.btn_pause
+                     : R.drawable.btn_play);
             seekBar.setMax(status.getProgressTotal());
 
          case Status.UPDATE_PROGRESS:
@@ -224,8 +263,8 @@ public class ControlActivity extends Activity {
             }
             break;
 
-         // This one is triggered by a thread, so should not be used to update
-         // progress, etc...
+         // This one is triggered by a thread, so should not be used to
+         // update progress, etc...
          case Status.UPDATE_RATING:
             long rating = status.getRating();
             if (rating >= 0) {
@@ -237,7 +276,25 @@ public class ControlActivity extends Activity {
                   fadeview.keepAwake();
             }
             break;
+         case Status.UPDATE_SPEAKERS:
+            ThreadExecutor.runTask(new Runnable() {
+               public void run() {
+                  try {
+                     if (status == null) {
+                        return;
+                     }
+                     status.getSpeakers(SPEAKERS);
+                  } catch (Exception e) {
+                     Log.e(TAG, "Speaker Exception:" + e.getMessage());
+                  }
+               }
+
+            });
+            break;
          }
+
+         checkShuffle();
+         checkRepeat();
       }
    };
 
@@ -275,14 +332,43 @@ public class ControlActivity extends Activity {
 
    };
 
+   protected void StartCurrentPlaylist() {
+      if (status == null)
+         return;
+      ThreadExecutor.runTask(new Runnable() {
+         public void run() {
+            try {
+               Intent intent = new Intent(ControlActivity.this, TracksActivity.class);
+               intent.putExtra(Intent.EXTRA_TITLE, "");
+               intent.putExtra("Playlist", Status.lastPlaylistId);
+               intent.putExtra("PlaylistPersistentId", Status.lastPlaylistPersistentId);
+               intent.putExtra("AllAlbums", false);
+               ControlActivity.this.startActivity(intent);
+            } catch (Exception e) {
+               Log.e(TAG, "StartCurrentPlaylist:" + e.getMessage());
+            }
+         }
+      });
+   }
+
    protected void StartNowPlaying() {
       if (status == null)
          return;
 
-      // launch tracks view for current album
-      Intent intent = new Intent(ControlActivity.this, NowPlayingActivity.class);
-      intent.putExtra(Intent.EXTRA_TITLE, status.getAlbumId());
-      ControlActivity.this.startActivity(intent);
+      ThreadExecutor.runTask(new Runnable() {
+
+         public void run() {
+            try {
+               // launch tracks view for current album
+               Intent intent = new Intent(ControlActivity.this, NowPlayingActivity.class);
+               intent.putExtra(Intent.EXTRA_TITLE, status.getAlbumId());
+               ControlActivity.this.startActivity(intent);
+            } catch (Exception e) {
+               Log.e(TAG, "StartNowPlaying:" + e.getMessage());
+            }
+         }
+
+      });
    }
 
    protected Handler doubleTapHandler = new Handler() {
@@ -297,34 +383,27 @@ public class ControlActivity extends Activity {
    public void onStart() {
       super.onStart();
 
-      this.stayConnected = this.prefs.getBoolean(this.getString(R.string.pref_background), this.stayConnected);
       this.fadeDetails = this.prefs.getBoolean(this.getString(R.string.pref_fade), this.fadeDetails);
       this.fadeUpNew = this.prefs.getBoolean(this.getString(R.string.pref_fadeupnew), this.fadeUpNew);
       this.vibrate = this.prefs.getBoolean(this.getString(R.string.pref_vibrate), this.vibrate);
       this.autoPause = this.prefs.getBoolean(this.getString(R.string.pref_autopause), this.autoPause);
+      this.showRatingBox = this.prefs.getBoolean(this.getString(R.string.pref_showrating), true);
+      this.showToast = this.prefs.getBoolean(this.getString(R.string.pref_showtoast), true);
+      this.invertGestures = this.prefs.getBoolean(getResources().getString(R.string.pref_invertgestures), false);
 
       this.fadeview.allowFade = this.fadeDetails;
       this.fadeview.keepAwake();
 
       Intent service = new Intent(this, BackendService.class);
 
-      if (this.stayConnected) {
-         // if were running background service, start now
-         this.startService(service);
-
-      } else {
-         // otherwise make sure we kill the static background service
-         this.stopService(service);
-
-      }
-
-      // regardless of stayConnected, were always going to need a bound backend
-      // for this activity
+      // regardless of stayConnected, were always going to need a bound
+      // backend for this activity
       this.bindService(service, connection, Context.BIND_AUTO_CREATE);
 
       android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) ControlActivity.this
                .getSystemService(android.content.Context.TELEPHONY_SERVICE);
       tm.listen(psListener, android.telephony.PhoneStateListener.LISTEN_CALL_STATE);
+
    }
 
    @Override
@@ -332,8 +411,8 @@ public class ControlActivity extends Activity {
       super.onStop();
       Log.w(TAG, "Stopping TunesRemote...");
       try {
-         if (!this.stayConnected && session != null) {
-            session.purgeAllStatus();
+         if (session != null) {
+            session.purgeSingletonStatus();
          }
 
          this.unbindService(connection);
@@ -348,7 +427,7 @@ public class ControlActivity extends Activity {
       Log.w(TAG, "Destroying TunesRemote...");
       try {
          if (session != null) {
-            session.purgeAllStatus();
+            session.purgeSingletonStatus();
             session.logout();
             session = null;
          }
@@ -372,7 +451,6 @@ public class ControlActivity extends Activity {
          // user didnt agree, so close
          this.finish();
       }
-
    }
 
    /**
@@ -387,31 +465,40 @@ public class ControlActivity extends Activity {
       }
 
       public void onStopTrackingTouch(SeekBar seekBar) {
+         final int newVolume = seekBar.getProgress();
+         ThreadExecutor.runTask(new Runnable() {
+            public void run() {
+               try {
+                  // Volume of the loudest speaker
+                  int maxVolume = 0;
+                  // Volume of the second loudest speaker
+                  int secondMaxVolume = 0;
+                  for (Speaker speaker : SPEAKERS) {
+                     if (speaker.getAbsoluteVolume() > maxVolume) {
+                        secondMaxVolume = maxVolume;
+                        maxVolume = speaker.getAbsoluteVolume();
+                     } else if (speaker.getAbsoluteVolume() > secondMaxVolume) {
+                        secondMaxVolume = speaker.getAbsoluteVolume();
+                     }
+                  }
+                  // fetch the master volume if necessary
+                  checkCachedVolume();
+                  int formerVolume = speaker.getAbsoluteVolume();
+                  status.setSpeakerVolume(speaker.getId(), newVolume, formerVolume, maxVolume, secondMaxVolume,
+                           cachedVolume);
+                  speaker.setAbsoluteVolume(newVolume);
+               } catch (Exception e) {
+                  Log.e(TAG, "Speaker Exception:" + e.getMessage());
+               }
+            }
+
+         });
       }
 
       public void onStartTrackingTouch(SeekBar seekBar) {
       }
 
       public void onProgressChanged(SeekBar seekBar, int newVolume, boolean fromUser) {
-         if (fromUser) {
-            // Volume of the loudest speaker
-            int maxVolume = 0;
-            // Volume of the second loudest speaker
-            int secondMaxVolume = 0;
-            for (Speaker speaker : speakers) {
-               if (speaker.getAbsoluteVolume() > maxVolume) {
-                  secondMaxVolume = maxVolume;
-                  maxVolume = speaker.getAbsoluteVolume();
-               } else if (speaker.getAbsoluteVolume() > secondMaxVolume) {
-                  secondMaxVolume = speaker.getAbsoluteVolume();
-               }
-            }
-            // fetch the master volume if necessary
-            checkCachedVolume();
-            int formerVolume = speaker.getAbsoluteVolume();
-            status.setSpeakerVolume(speaker.getId(), newVolume, formerVolume, maxVolume, secondMaxVolume, cachedVolume);
-            speaker.setAbsoluteVolume(newVolume);
-         }
       }
    }
 
@@ -428,11 +515,14 @@ public class ControlActivity extends Activity {
       }
 
       public int getCount() {
-         return speakers.size();
+         if (SPEAKERS == null) {
+            return 0;
+         }
+         return SPEAKERS.size();
       }
 
       public Object getItem(int position) {
-         return speakers.get(position);
+         return SPEAKERS.get(position);
       }
 
       public long getItemId(int position) {
@@ -452,8 +542,18 @@ public class ControlActivity extends Activity {
             return;
          }
          speaker.setActive(active);
-         status.setSpeakers(speakers);
-         speakers = status.getSpeakers();
+
+         ThreadExecutor.runTask(new Runnable() {
+            public void run() {
+               try {
+                  status.setSpeakers(SPEAKERS);
+               } catch (Exception e) {
+                  Log.e(TAG, "Speaker Exception:" + e.getMessage());
+               }
+            }
+
+         });
+
          notifyDataSetChanged();
       }
 
@@ -478,9 +578,10 @@ public class ControlActivity extends Activity {
             /*************************************************************
              * Set view properties
              *************************************************************/
-            final Speaker speaker = speakers.get(position);
+            final Speaker speaker = SPEAKERS.get(position);
             nameTextview.setText(speaker.getName());
-            speakerTypeTextView.setText(speaker.isLocalSpeaker() ? R.string.speakers_dialog_computer_speaker : R.string.speakers_dialog_airport_express);
+            speakerTypeTextView.setText(speaker.isLocalSpeaker() ? R.string.speakers_dialog_computer_speaker
+                     : R.string.speakers_dialog_airport_express);
             activeCheckBox.setChecked(speaker.isActive());
             activeCheckBox.setOnClickListener(new OnClickListener() {
 
@@ -523,14 +624,22 @@ public class ControlActivity extends Activity {
    protected Dialog onCreateDialog(int id) {
       if (id == DIALOG_SPEAKERS) {
          // Create the speakers dialog (once)
-         return new AlertDialog.Builder(this).setIcon(android.R.drawable.ic_lock_silent_mode_off).setTitle(R.string.control_menu_speakers)
-                  .setAdapter(speakersAdapter, null).setPositiveButton("OK", null).create();
+         return new AlertDialog.Builder(this).setIcon(android.R.drawable.ic_lock_silent_mode_off)
+                  .setTitle(R.string.control_menu_speakers).setAdapter(speakersAdapter, null)
+                  .setPositiveButton("OK", null).create();
       }
       return null;
    }
 
+   @SuppressLint("NewApi")
    @Override
    protected void onResume() {
+      this.showRatingBox = this.prefs.getBoolean(this.getString(R.string.pref_showrating), true);
+      if (!this.showRatingBox) {
+         this.ratingBox.setVisibility(View.GONE);
+      } else {
+         this.ratingBox.setVisibility(View.VISIBLE);
+      }
       this.fullScreen = this.prefs.getBoolean(this.getString(R.string.pref_fullscreen), true);
       if (this.fullScreen) {
          getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
@@ -539,15 +648,53 @@ public class ControlActivity extends Activity {
          getWindow().addFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
          getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
       }
-      this.cropImage = this.prefs.getBoolean(this.getString(R.string.pref_cropimage), true);
-      if (this.cropImage) {
-         this.coverImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
-      } else {
-         this.coverImage.setScaleType(ImageView.ScaleType.FIT_XY);
-      }
+
+      if (getResources().getBoolean(R.bool.isArtVariable)) {
+
+         this.artScale = this.prefs.getString(this.getString(R.string.pref_cropimage_2), "fill");
+         if (artScale.equals("fill"))
+            this.coverImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+         else if (artScale.equals("crop"))
+            this.coverImage.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+         else
+            this.coverImage.setScaleType(ImageView.ScaleType.FIT_XY);
+
+      } else
+         coverImage.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+
       super.onResume();
    }
 
+   @TargetApi(11)
+   @Override
+   public void onConfigurationChanged(Configuration newConfig) {
+      super.onConfigurationChanged(newConfig);
+
+      // Get any required properties & cancel fading before we
+      // re-do the layout
+      this.fadeview.fadeTimer.cancel();
+      boolean ratingVisible = ratingBar.getVisibility() == View.VISIBLE;
+
+      // Redo the layout
+      setContentView(R.layout.act_control);
+      initViews();
+
+      this.fadeview.allowFade = this.fadeDetails;
+      this.fadeview.keepAwake();
+
+      if (Helper.canUseApi(VERSION_CODES.HONEYCOMB))
+         getActionBar().show();
+
+      // Set properties for the new views
+      if (ratingVisible)
+         ratingBar.setVisibility(View.VISIBLE);
+
+      // Push through an update to refresh everything
+      statusUpdate.sendEmptyMessage(Status.UPDATE_TRACK);
+      statusUpdate.sendEmptyMessage(Status.UPDATE_COVER);
+   }
+
+   @SuppressLint("NewApi")
    @Override
    public void onCreate(Bundle savedInstanceState) {
       super.onCreate(savedInstanceState);
@@ -555,10 +702,17 @@ public class ControlActivity extends Activity {
       // before we go any further, make sure theyve agreed to EULA
       this.prefs = PreferenceManager.getDefaultSharedPreferences(this);
       this.agreed = prefs.getBoolean(EULA, false);
-      if (this.prefs.getBoolean(this.getString(R.string.pref_fullscreen), true)) {
+      if (this.prefs.getBoolean(this.getString(R.string.pref_fullscreen), true)
+               && !Helper.canUseApi(VERSION_CODES.HONEYCOMB)) {
+         // Can't use this above Honeycomb, hides the ActionBar making
+         // control impossible
          this.requestWindowFeature(Window.FEATURE_NO_TITLE);
       }
-
+      if (Helper.canUseApi(Build.VERSION_CODES.HONEYCOMB)) {
+         // Instead, make the ActionBar translucent
+         this.requestWindowFeature(Window.FEATURE_ACTION_BAR_OVERLAY);
+         getActionBar().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#AA000000")));
+      }
       if (!this.agreed) {
          // show eula wizard
          this.startActivityForResult(new Intent(this, WizardActivity.class), 1);
@@ -587,10 +741,133 @@ public class ControlActivity extends Activity {
       this.repeatToast.setGravity(Gravity.CENTER, 0, 0);
 
       // pull out interesting controls
+      initViews();
+
+      // Speakers adapter needed for the speakers dialog
+      speakersAdapter = new SpeakersAdapter(this);
+   }
+
+   /**
+    * Use to check the repeat status and button state, without altering it
+    * unlike {@link checkSetRepeat()}
+    */
+   protected void checkRepeat() {
+
+      if (session == null || status == null)
+         return;
+
+      switch (status.getRepeat()) {
+
+      case Status.REPEAT_OFF: // go to single
+         repeat.setLevel(0);
+         break;
+
+      case Status.REPEAT_SINGLE: // go to all
+         repeat.setLevel(2);
+         break;
+
+      case Status.REPEAT_ALL: // go to off
+         repeat.setLevel(1);
+         break;
+
+      }
+
+   }
+
+   protected void checkSetRepeat() {
+
+      if (session == null || status == null)
+         return;
+
+      switch (status.getRepeat()) {
+
+      case Status.REPEAT_OFF: // go to single
+         session.controlRepeat(Status.REPEAT_SINGLE);
+         repeatToast.setText(R.string.control_menu_repeat_one);
+         repeat.setLevel(2);
+         break;
+
+      case Status.REPEAT_SINGLE: // go to all
+         session.controlRepeat(Status.REPEAT_ALL);
+         repeatToast.setText(R.string.control_menu_repeat_all);
+         repeat.setLevel(1);
+         break;
+
+      case Status.REPEAT_ALL: // go to off
+         session.controlRepeat(Status.REPEAT_OFF);
+         repeatToast.setText(R.string.control_menu_repeat_none);
+         repeat.setLevel(0);
+         break;
+
+      }
+
+      if (showToast) {
+         repeatToast.show();
+      }
+
+   }
+
+   protected void checkShuffle() {
+
+      if (session == null || status == null)
+         return;
+
+      switch (status.getShuffle()) {
+
+      case Status.SHUFFLE_OFF: // Shuffle off
+         shuffle.setLevel(0);
+         break;
+
+      case Status.SHUFFLE_ON: // Shuffle on
+         shuffle.setLevel(1);
+         break;
+
+      }
+
+   }
+
+   protected void checkSetShuffle() {
+
+      if (session == null || status == null)
+         return;
+
+      switch (status.getShuffle()) {
+
+      case Status.SHUFFLE_OFF: // Turn shuffle on
+         session.controlShuffle(Status.SHUFFLE_ON);
+         shuffleToast.setText(R.string.control_menu_shuffle_on);
+         shuffle.setLevel(1);
+         break;
+
+      case Status.SHUFFLE_ON: // Turn shuffle off
+         session.controlShuffle(Status.SHUFFLE_OFF);
+         shuffleToast.setText(R.string.control_menu_shuffle_off);
+         shuffle.setLevel(0);
+         break;
+
+      }
+
+      if (showToast) {
+         shuffleToast.show();
+      }
+
+   }
+
+   /**
+    * Because onConfigurationChanged() alters the UI, we have to set up all the
+    * UI stuff in a method both it and onCreate() can access
+    */
+   public void initViews() {
+
       this.trackName = (TextView) findViewById(R.id.info_title);
       this.trackArtist = (TextView) findViewById(R.id.info_artist);
       this.trackAlbum = (TextView) findViewById(R.id.info_album);
       this.ratingBar = (RatingBar) findViewById(R.id.rating_bar);
+      this.ratingBox = (RelativeLayout) findViewById(R.id.rating_box);
+      this.showRatingBox = prefs.getBoolean(this.getString(R.string.pref_showrating), true);
+      if (!this.showRatingBox) {
+         ratingBox.setVisibility(View.GONE);
+      }
 
       this.coverImage = (ImageView) findViewById(R.id.cover);
       this.cropImage = this.prefs.getBoolean(this.getString(R.string.pref_cropimage), true);
@@ -598,6 +875,14 @@ public class ControlActivity extends Activity {
          this.coverImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
       } else {
          this.coverImage.setScaleType(ImageView.ScaleType.FIT_XY);
+      }
+
+      // gesture stuff
+      this.gestures = (GestureOverlayView) findViewById(R.id.control_gestures);
+      gestures.addOnGesturePerformedListener(this);
+      gestureLib = GestureLibraries.fromRawResource(this, R.raw.gestures);
+      if (!gestureLib.load()) {
+         Toast.makeText(this, "Unable to load gestures", Toast.LENGTH_SHORT).show();
       }
 
       this.seekBar = (SeekBar) findViewById(R.id.seek);
@@ -608,6 +893,12 @@ public class ControlActivity extends Activity {
       this.controlPause = (ImageButton) findViewById(R.id.control_pause);
       this.controlNext = (ImageButton) findViewById(R.id.control_next);
 
+      this.controlShuffle = (ImageButton) findViewById(R.id.control_shuffle);
+      this.controlRepeat = (ImageButton) findViewById(R.id.control_repeat);
+
+      shuffle = (LevelListDrawable) controlShuffle.getDrawable();
+      repeat = (LevelListDrawable) controlRepeat.getDrawable();
+
       this.seekBar.setOnSeekBarChangeListener(new OnSeekBarChangeListener() {
          public void onProgressChanged(SeekBar seekBar, int progress, boolean fromTouch) {
          }
@@ -617,8 +908,12 @@ public class ControlActivity extends Activity {
          }
 
          public void onStopTrackingTouch(SeekBar seekBar) {
-            // scan to location in song
             dragging = false;
+            if (session == null || seekBar == null || vibrator == null) {
+               return;
+            }
+
+            // scan to location in song
             session.controlProgress(seekBar.getProgress());
             ignoreNextTick = true;
             if (vibrate)
@@ -653,7 +948,7 @@ public class ControlActivity extends Activity {
             if (session == null) {
                return;
             }
-            if (session != null && ControlActivity.status.getPlayStatus() == Status.STATE_PLAYING) {
+            if (ControlActivity.status.getPlayStatus() == Status.STATE_PLAYING) {
                session.controlPause();
             } else {
                session.controlPlay();
@@ -663,11 +958,31 @@ public class ControlActivity extends Activity {
          }
       });
 
+      this.controlRepeat.setOnClickListener(new OnClickListener() {
+
+         @Override
+         public void onClick(View v) {
+            checkSetRepeat();
+         }
+
+      });
+      checkRepeat();
+
+      this.controlShuffle.setOnClickListener(new OnClickListener() {
+
+         @Override
+         public void onClick(View v) {
+            checkSetShuffle();
+         }
+
+      });
+      checkShuffle();
+
       this.fadeview = (FadeView) findViewById(R.id.fadeview);
       this.fadeview.startFade();
       this.fadeview.doubleTapHandler = this.doubleTapHandler;
 
-      this.ratingBar.setOnRatingBarChangeListener(new OnRatingBarChangeListener() {
+      this.ratingBar.setOnRatingBarChangeListener(new RatingBar.OnRatingBarChangeListener() {
 
          public void onRatingChanged(RatingBar ratingBar, float rating, boolean fromUser) {
             if (fromUser && rating <= 5) {
@@ -676,22 +991,50 @@ public class ControlActivity extends Activity {
          }
       });
 
+      int height = getWindowManager().getDefaultDisplay().getHeight();
+      int width = getWindowManager().getDefaultDisplay().getWidth();
+      int largestDimen = height >= width ? height : width;
+      if (largestDimen > 640) {
+         largestDimen = 640;
+      }
+      Status.screenHeight = largestDimen;
+
+      this.ratingBox = (RelativeLayout) findViewById(R.id.rating_box);
+      this.showRatingBox = prefs.getBoolean(this.getString(R.string.pref_showrating), true);
+      if (!this.showRatingBox) {
+         ratingBox.setVisibility(View.GONE);
+      }
+
+      // A handy trick to see if we can ignore artScale options
+      ignoreArtScale = findViewById(R.id.isHorizStub) != null;
+
       // Speakers adapter needed for the speakers dialog
       speakersAdapter = new SpeakersAdapter(this);
    }
 
-   protected void incrementVolume(long increment) {
-      checkCachedVolume();
+   protected void incrementVolume(final long increment) {
+      ThreadExecutor.runTask(new Runnable() {
+         public void run() {
+            checkCachedVolume();
 
-      // increment the volume and send control signal off
-      this.cachedVolume += increment;
-      session.controlVolume(this.cachedVolume);
-
-      // update our volume gui and show
-      this.volumeBar.setProgress((int) this.cachedVolume);
-      this.volume.invalidate();
-      this.volumeToast.show();
-
+            // increment the volume and send control signal off
+            cachedVolume += increment;
+            session.controlVolume(ControlActivity.this.cachedVolume);
+            // update our volume gui and show
+            runOnUiThread(new Runnable() {
+               @Override
+               public void run() {
+                  try {
+                     ControlActivity.this.volumeBar.setProgress((int) ControlActivity.this.cachedVolume);
+                     ControlActivity.this.volume.invalidate();
+                     ControlActivity.this.volumeToast.show();
+                  } catch (Exception e) {
+                     Log.e(TAG, "Volume Increment Exception:" + e.getMessage());
+                  }
+               }
+            });
+         }
+      });
    }
 
    /**
@@ -700,6 +1043,9 @@ public class ControlActivity extends Activity {
    protected void checkCachedVolume() {
       // try assuming a cached volume instead of requesting it each time
       if (System.currentTimeMillis() - cachedTime > CACHE_TIME) {
+         if (status == null) {
+            return;
+         }
          this.cachedVolume = status.getVolume();
          this.cachedTime = System.currentTimeMillis();
       }
@@ -709,7 +1055,8 @@ public class ControlActivity extends Activity {
    public boolean onKeyDown(int keyCode, KeyEvent event) {
       int increment = 5;
       try {
-         increment = Integer.parseInt(backend.getPrefs().getString(getResources().getString(R.string.pref_volumeincrement), "5"));
+         increment = Integer.parseInt(backend.getPrefs().getString(
+                  getResources().getString(R.string.pref_volumeincrement), "5"));
 
          // check for volume keys
          if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
@@ -729,7 +1076,6 @@ public class ControlActivity extends Activity {
    }
 
    // get rid of volume rocker default sound effect
-
    @Override
    public boolean onKeyUp(int keycode, KeyEvent event) {
       switch (keycode) {
@@ -744,173 +1090,114 @@ public class ControlActivity extends Activity {
 
    @Override
    public boolean onCreateOptionsMenu(Menu menu) {
+      getMenuInflater().inflate(R.menu.act_control, menu);
       super.onCreateOptionsMenu(menu);
-
-      MenuItem search = menu.add(R.string.control_menu_search);
-      search.setIcon(android.R.drawable.ic_menu_search);
-      search.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-         public boolean onMenuItemClick(MenuItem item) {
-            ControlActivity.this.onSearchRequested();
-            return true;
-         }
-      });
-
-      MenuItem artists = menu.add(R.string.control_menu_artists);
-      artists.setIcon(R.drawable.ic_search_category_music_artist);
-      Intent artistIntent = new Intent(ControlActivity.this, BrowseActivity.class);
-      artistIntent.putExtra("windowType", BaseBrowseActivity.RESULT_SWITCH_TO_ARTISTS);
-      artists.setIntent(artistIntent);
-
-      MenuItem playlists = menu.add("Playlists");
-      playlists.setIcon(R.drawable.ic_search_category_music_song);
-      Intent playlistIntent = new Intent(ControlActivity.this, BrowseActivity.class);
-      playlistIntent.putExtra("windowType", BaseBrowseActivity.RESULT_SWITCH_TO_PLAYLISTS);
-      playlists.setIntent(playlistIntent);
-
-      speakersMenuItem = menu.add(R.string.control_menu_speakers);
-      // a speaker icon from the default resources
-      speakersMenuItem.setIcon(android.R.drawable.ic_lock_silent_mode_off);
-      speakersMenuItem.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-         public boolean onMenuItemClick(MenuItem item) {
-            showDialog(DIALOG_SPEAKERS);
-            return true;
-         }
-      });
-      // Visibility will be determined in onPrepareOptionsMenu depending on the
-      // number of available speakers
-      speakersMenuItem.setVisible(false);
-
-      this.repeat = menu.add("Repeat");
-      this.repeat.setIcon(android.R.drawable.ic_menu_rotate);
-      this.repeat.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-         public boolean onMenuItemClick(MenuItem item) {
-
-            if (session == null || status == null)
-               return true;
-
-            // correctly rotate through states
-            switch (status.getRepeat()) {
-            case Status.REPEAT_ALL:
-               session.controlRepeat(Status.REPEAT_OFF);
-               repeatToast.setText(R.string.control_menu_repeat_none);
-               break;
-            case Status.REPEAT_OFF:
-               session.controlRepeat(Status.REPEAT_SINGLE);
-               repeatToast.setText(R.string.control_menu_repeat_one);
-               break;
-            case Status.REPEAT_SINGLE:
-               session.controlRepeat(Status.REPEAT_ALL);
-               repeatToast.setText(R.string.control_menu_repeat_all);
-               break;
-            }
-
-            repeatToast.show();
-            return true;
-         }
-      });
-
-      this.shuffle = menu.add("Shuffle");
-      this.shuffle.setIcon(R.drawable.ic_menu_shuffle);
-      this.shuffle.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-         public boolean onMenuItemClick(MenuItem item) {
-
-            if (session == null || status == null)
-               return true;
-
-            // correctly rotate through states
-            switch (status.getShuffle()) {
-            case Status.SHUFFLE_OFF:
-               session.controlShuffle(Status.SHUFFLE_ON);
-               shuffleToast.setText(R.string.control_menu_shuffle_off);
-               break;
-            case Status.SHUFFLE_ON:
-               session.controlShuffle(Status.SHUFFLE_OFF);
-               shuffleToast.setText(R.string.control_menu_shuffle_on);
-               break;
-            }
-
-            shuffleToast.show();
-            return true;
-         }
-      });
-
-      MenuItem pickLibrary = menu.add(R.string.control_menu_addlibrary);
-      pickLibrary.setIcon(android.R.drawable.ic_menu_add);
-      pickLibrary.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-         public boolean onMenuItemClick(MenuItem item) {
-            // launch off library picking
-            ControlActivity.this.startActivity(new Intent(ControlActivity.this, LibraryActivity.class));
-            return true;
-         }
-      });
-
-      MenuItem addLibrary = menu.add(R.string.control_menu_picklibrary);
-      addLibrary.setIcon(android.R.drawable.ic_menu_share);
-      addLibrary.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-         public boolean onMenuItemClick(MenuItem item) {
-            // launch off library picking
-            ControlActivity.this.startActivity(new Intent(ControlActivity.this, ServerActivity.class));
-            return true;
-         }
-      });
-
-      MenuItem nowPlaying = menu.add(R.string.control_menu_nowplaying);
-      nowPlaying.setOnMenuItemClickListener(new OnMenuItemClickListener() {
-         public boolean onMenuItemClick(MenuItem item) {
-            // launch now playing
-            StartNowPlaying();
-            return true;
-         }
-      });
-
-      MenuItem settings = menu.add("Settings");
-      settings.setIcon(android.R.drawable.ic_menu_preferences);
-      settings.setIntent(new Intent(ControlActivity.this, PrefsActivity.class));
-
-      MenuItem about = menu.add("About");
-      settings.setIcon(android.R.drawable.ic_menu_help);
-      about.setIntent(new Intent(ControlActivity.this, WizardActivity.class));
-
       return true;
    }
 
    @Override
-   public boolean onPrepareOptionsMenu(Menu menu) {
-      super.onPrepareOptionsMenu(menu);
+   public boolean onOptionsItemSelected(MenuItem item) {
 
-      if (session == null || status == null)
+      switch (item.getItemId()) {
+
+      case R.id.control_menu_search:
+         onSearchRequested();
          return true;
 
-      switch (status.getRepeat()) {
-      case Status.REPEAT_ALL:
-         this.repeat.setTitle(R.string.control_menu_repeat_none);
-         break;
-      case Status.REPEAT_OFF:
-         this.repeat.setTitle(R.string.control_menu_repeat_one);
-         break;
-      case Status.REPEAT_SINGLE:
-         this.repeat.setTitle(R.string.control_menu_repeat_all);
-         break;
+      case R.id.control_menu_artists:
+         startActivity(new Intent(this, LibraryBrowseActivity.class));
+         return true;
+
+      case R.id.control_menu_speakers:
+         showDialog(DIALOG_SPEAKERS);
+         return true;
+
+      case R.id.control_menu_add_library:
+         startActivity(new Intent(ControlActivity.this, LibraryActivity.class));
+         return true;
+
+      case R.id.control_menu_pick_library:
+         startActivity(new Intent(ControlActivity.this, ServerActivity.class));
+         return true;
+
+      case R.id.control_menu_now_playing:
+         String nppref = this.prefs.getString(this.getString(R.string.pref_nowplayingaction), "nowplaying");
+         if (Status.lastPlaylistId == null || Status.lastPlaylistPersistentId == null || nppref.equals("nowplaying")) {
+            StartNowPlaying();
+         } else {
+            StartCurrentPlaylist();
+         }
+         return true;
+
+      case R.id.control_menu_settings:
+         startActivity(new Intent(this, PrefsActivity.class));
+         return true;
+
+      case R.id.control_menu_about:
+         startActivity(new Intent(this, WizardActivity.class));
+         return true;
+
+      case R.id.control_menu_local:
+         try {
+            Intent i = new Intent();
+            i.setAction(MediaStore.INTENT_ACTION_MEDIA_SEARCH).addCategory(Intent.CATEGORY_DEFAULT)
+                     .putExtra(MediaStore.EXTRA_MEDIA_TITLE, status.getTrackName())
+                     .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.TITLE);
+            startActivity(i);
+         } catch (ActivityNotFoundException anfe) {
+            Toast.makeText(this, "Cannot find an app to fulfil request", Toast.LENGTH_LONG).show();
+         }
+         return true;
       }
 
-      switch (status.getShuffle()) {
-      case Status.SHUFFLE_OFF:
-         this.shuffle.setTitle(R.string.control_menu_shuffle_on);
-         break;
-      case Status.SHUFFLE_ON:
-         this.shuffle.setTitle(R.string.control_menu_shuffle_off);
-         break;
-      }
+      return super.onOptionsItemSelected(item);
 
-      // Determine whether the speakers menu item shall be visible
-      speakers = status.getSpeakers();
-      if (speakers.size() > 1) {
-         speakersMenuItem.setVisible(true);
+   }
+
+   @Override
+   public void onBackPressed() {
+      // decide where we just came from (playlist or album)
+      if (Status.lastActivity == null) {
+         Status.lastActivity = "close";
+      }
+      if (Status.lastActivity.equals("playlist")) {
+         StartCurrentPlaylist();
+      } else if (Status.lastActivity.equals("album")) {
+         Intent intent = new Intent(this, TracksActivity.class);
+         intent.putExtra(Intent.EXTRA_TITLE, Status.lastAlbum[0]);
+         intent.putExtra("minm", Status.lastAlbum[1]);
+         intent.putExtra("miid", Integer.parseInt(Status.lastAlbum[2]));
+         intent.putExtra("Artist", Status.lastAlbum[3]);
+         intent.putExtra("AllAlbums", false);
+         ControlActivity.this.startActivity(intent);
       } else {
-         speakersMenuItem.setVisible(false);
+         // didnt come from anywhere, finish() view
+         super.onBackPressed();
       }
+   }
 
-      return true;
+   @Override
+   public void onGesturePerformed(GestureOverlayView overlay, Gesture gesture) {
+      ArrayList<Prediction> predictions = gestureLib.recognize(gesture);
+      Prediction prediction = predictions.get(0);
+      if (session == null) {
+         return;
+      }
+      if (predictions.size() > 0 && prediction.score > 5.0) {
+         if (prediction.name.equals("left")) {
+            if (!invertGestures) {
+               session.controlNext();
+            } else {
+               session.controlPrev();
+            }
+         } else if (prediction.name.equals("right")) {
+            if (!invertGestures) {
+               session.controlPrev();
+            } else {
+               session.controlNext();
+            }
+         }
+      }
    }
 
 }

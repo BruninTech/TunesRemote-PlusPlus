@@ -30,7 +30,10 @@ import java.util.List;
 import org.tunesremote.daap.Library;
 import org.tunesremote.daap.Response;
 import org.tunesremote.daap.Session;
+import org.tunesremote.util.ThreadExecutor;
 
+import android.annotation.SuppressLint;
+import android.annotation.TargetApi;
 import android.app.ListActivity;
 import android.content.ComponentName;
 import android.content.Context;
@@ -38,6 +41,7 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -69,22 +73,28 @@ public class NowPlayingActivity extends ListActivity {
    protected boolean iTunes = false;
 
    public ServiceConnection connection = new ServiceConnection() {
-      public void onServiceConnected(ComponentName className, IBinder service) {
-         try {
-            backend = ((BackendService.BackendBinder) service).getService();
-            session = backend.getSession();
+      public void onServiceConnected(ComponentName className, final IBinder service) {
+         ThreadExecutor.runTask(new Runnable() {
 
-            if (session == null)
-               return;
+            public void run() {
+               try {
+                  backend = ((BackendService.BackendBinder) service).getService();
+                  session = backend.getSession();
 
-            // begin search now that we have a backend
-            library = new Library(session);
+                  if (session == null)
+                     return;
 
-            // execute the Now Playing query for results
-            refreshNowPlaying();
-         } catch (Exception e) {
-            Log.e(TAG, "onServiceConnected:" + e.getMessage(), e);
-         }
+                  // begin search now that we have a backend
+                  library = new Library(session);
+
+                  // execute the Now Playing query for results
+                  refreshNowPlaying();
+               } catch (Exception e) {
+                  Log.e(TAG, "onServiceConnected:" + e.getMessage(), e);
+               }
+            }
+
+         });
       }
 
       public void onServiceDisconnected(ComponentName className) {
@@ -129,12 +139,15 @@ public class NowPlayingActivity extends ListActivity {
 
    }
 
+   @TargetApi(11)
+   @SuppressLint("NewApi")
    @Override
    public void onCreate(Bundle savedInstanceState) {
       super.onCreate(savedInstanceState);
 
       this.prefs = PreferenceManager.getDefaultSharedPreferences(this);
-      if (this.prefs.getBoolean(this.getString(R.string.pref_fullscreen), true)) {
+      if (this.prefs.getBoolean(this.getString(R.string.pref_fullscreen), true)
+               && Build.VERSION.SDK_INT < Build.VERSION_CODES.HONEYCOMB) {
          this.requestWindowFeature(Window.FEATURE_NO_TITLE);
       }
 
@@ -143,19 +156,31 @@ public class NowPlayingActivity extends ListActivity {
       this.albumid = this.getIntent().getStringExtra(Intent.EXTRA_TITLE);
 
       this.getListView().setOnItemClickListener(new OnItemClickListener() {
-         public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-            if (iTunes) {
-               session.controlPlayAlbum(albumid, position);
-            } else {
-               session.controlPlayIndex(albumid, position);
-            }
-            setResult(RESULT_OK, new Intent());
-            finish();
+         public void onItemClick(AdapterView<?> parent, View view, final int position, long id) {
+            ThreadExecutor.runTask(new Runnable() {
+
+               public void run() {
+                  if (iTunes) {
+                     session.controlPlayAlbum(albumid, position);
+                  } else {
+                     session.controlPlayIndex(albumid, position);
+                  }
+                  setResult(RESULT_OK, new Intent());
+                  finish();
+               }
+
+            });
          }
       });
 
       this.adapter = new NowPlayingAdapter(this);
       this.setListAdapter(adapter);
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB) {
+         findViewById(R.id.np_title).setVisibility(View.GONE);
+         getActionBar().setTitle(R.string.nowplaying_title);
+      }
+
    }
 
    @Override
@@ -166,11 +191,17 @@ public class NowPlayingActivity extends ListActivity {
       refresh.setIcon(android.R.drawable.ic_menu_rotate);
       refresh.setOnMenuItemClickListener(new OnMenuItemClickListener() {
          public boolean onMenuItemClick(MenuItem item) {
-            try {
-               refreshNowPlaying();
-            } catch (Exception e) {
-               Log.d(TAG, String.format("Refresh Error: %s", e.getMessage()));
-            }
+            ThreadExecutor.runTask(new Runnable() {
+
+               public void run() {
+                  try {
+                     refreshNowPlaying();
+                  } catch (Exception e) {
+                     Log.d(TAG, String.format("Refresh Error: %s", e.getMessage()));
+                  }
+               }
+
+            });
             return true;
          }
       });
@@ -178,13 +209,19 @@ public class NowPlayingActivity extends ListActivity {
       clearcue.setIcon(android.R.drawable.ic_menu_revert);
       clearcue.setOnMenuItemClickListener(new OnMenuItemClickListener() {
          public boolean onMenuItemClick(MenuItem item) {
-            try {
-               clearCurrentCue();
-               Thread.sleep(250);
-               refreshNowPlaying();
-            } catch (Exception e) {
-               Log.d(TAG, String.format("Clear Cue Error: %s", e.getMessage()));
-            }
+            ThreadExecutor.runTask(new Runnable() {
+
+               public void run() {
+                  try {
+                     clearCurrentCue();
+                     Thread.sleep(250);
+                     refreshNowPlaying();
+                  } catch (Exception e) {
+                     Log.d(TAG, String.format("Clear Cue Error: %s", e.getMessage()));
+                  }
+               }
+
+            });
             return true;
          }
       });
@@ -255,9 +292,10 @@ public class NowPlayingActivity extends ListActivity {
             // highlight the current track playing
             if (currentTrackId == trackId) {
                Log.i(TAG, "Track Ids match! = " + trackId);
-               txtTitle.setTextColor(Color.CYAN);
-               txtLength.setTextColor(Color.CYAN);
-               txtArtist.setTextColor(Color.CYAN);
+               int holoBlue = Color.parseColor("#33b5e5");
+               txtTitle.setTextColor(holoBlue);
+               txtLength.setTextColor(holoBlue);
+               txtArtist.setTextColor(holoBlue);
             } else {
                txtTitle.setTextColor(Color.WHITE);
                txtLength.setTextColor(Color.WHITE);
@@ -268,18 +306,25 @@ public class NowPlayingActivity extends ListActivity {
          }
 
          /*
-          * mlit --+ mikd 1 02 == 2 asal 12 Dance or Die asar 14 Family Force 5 astm 4 0003d5d6 == 251350 astn 2 0001
-          * miid 4 0000005b == 91 minm 12 dance or die
+          * mlit --+ mikd 1 02 == 2 asal 12 Dance or Die asar 14 Family Force 5
+          * astm 4 0003d5d6 == 251350 astn 2 0001 miid 4 0000005b == 91 minm 12
+          * dance or die
           */
 
          return convertView;
       }
 
-      public void foundTag(String tag, Response resp) {
+      public void foundTag(String tag, final Response resp) {
          // add a found search result to our list
-         if (resp.containsKey("minm"))
-            results.add(resp);
-         this.searchDone();
+         if (resp.containsKey("minm")) {
+            runOnUiThread(new Runnable() {
+               @Override
+               public void run() {
+                  results.add(resp);
+                  searchDone();
+               }
+            });
+         }
       }
 
       public void searchDone() {
