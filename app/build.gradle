@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'org.tunesremote'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "org.tunesremote"
+        minSdk 21
+        targetSdk 34
+        versionCode 253
+        versionName "2.5.3"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    // old Eclipse-era layout used a top-level assets/ folder with nothing in it;
+    // keep pointing at it in case it gets used later
+    sourceSets {
+        main {
+            assets.srcDirs = ['src/main/assets']
+        }
+    }
+}
+
+dependencies {
+    // TunesRemote's Fragment code still uses the old android.support.v4.* package
+    // names (not androidx.*), so pin the last classic support-library release
+    // rather than the AndroidX artifacts, which use different import paths.
+    implementation 'com.android.support:support-v4:28.0.0'
+}

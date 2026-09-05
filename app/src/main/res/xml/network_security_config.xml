@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    DACP/DAAP (used to talk to iTunes/Apple TV) is a plaintext HTTP
+    protocol by design - there's no HTTPS variant. Android 9+ blocks
+    cleartext traffic by default, which silently breaks pairing and
+    control requests. This config explicitly allows it for all domains
+    (it's a LAN-only protocol talking to devices on the same Wi-Fi
+    network, not the open internet, so the risk profile is low).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system"/>
+        </trust-anchors>
+    </base-config>
+</network-security-config>
