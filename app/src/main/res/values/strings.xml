@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    TunesRemote+ - http://code.google.com/p/tunesremote-plus/
+    TunesRemote++ - https://github.com/BruninTech/TunesRemote-PlusPlus
     
     Copyright (C) 2008 Jeffrey Sharkey, http://jsharkey.org/
     Copyright (C) 2010 TunesRemote+, http://code.google.com/p/tunesremote-plus/
+    Copyright (C) 2026 BruninTech, https://github.com/BruninTech/TunesRemote-PlusPlus
     
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -25,11 +26,11 @@
 -->
 <resources>
 
-    <string name="app_name">TunesRemote+</string>
+    <string name="app_name">TunesRemote++</string>
     <string name="app_desc">Remote control for DACP-compatible desktop music players such as Apple iTunes and
         MonkeyTunes for MediaMonkey
     </string>
-    <string name="search_label">TunesRemote+ Search</string>
+    <string name="search_label">TunesRemote++ Search</string>
     <string name="search_hint">Music keywords</string>
     <string name="search_empty">No search results found</string>
     <string name="no_servers_found">No servers found</string>
@@ -78,17 +79,17 @@
     <string name="pairing_caption2">After entering the code on your desktop/laptop, this window should disappear. If you
         get stuck, just tap the back button to cancel.
     </string>
-    <string name="wizard_title1">TunesRemote+ 2.5.3 helps you remote control your DACP-compatible desktop or laptop
+    <string name="wizard_title1">TunesRemote++ 0.5 helps you remote control your DACP-compatible desktop or laptop
         media player, such as Apple iTunes\u2122,MonkeyTunes for MediaMonkey, and Telescope for Songbird.
     </string>
     <string name="wizard_title2">It lets you easily browse your albums, including full-text search from a distance.
     </string>
     <string name="wizard_eula">Before we get started, we need to get some legal information out of the
-        way:\n\nTunesRemote+ provides its service to you subject to the following conditions. You accept these
+        way:\n\nTunesRemote++ provides its service to you subject to the following conditions. You accept these
         conditions by using
-        TunesRemote+.\n\nThis program and all information, content, materials, products and services included are
-        provided by TunesRemote+ on an \'as is\' basis without warranties or conditions of any kind.\n\nNeither
-        TunesRemote+ nor its
+        TunesRemote++.\n\nThis program and all information, content, materials, products and services included are
+        provided by TunesRemote++ on an \'as is\' basis without warranties or conditions of any kind.\n\nNeither
+        TunesRemote++ nor its
         author will not be liable for any damages of any kind arising from the use of this program or from any
         information, content, materials, products or services made available through this program.\n\niTunes is a
         registered

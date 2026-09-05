@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 
-    TunesRemote+ - http://code.google.com/p/tunesremote-plus/
+    TunesRemote++ - https://github.com/BruninTech/TunesRemote-PlusPlus
     
     Copyright (C) 2008 Jeffrey Sharkey, http://jsharkey.org/
     Copyright (C) 2010 TunesRemote+, http://code.google.com/p/tunesremote-plus/
+    Copyright (C) 2026 BruninTech, https://github.com/BruninTech/TunesRemote-PlusPlus
     
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -39,7 +40,6 @@
         android:paddingTop="10dip"
 	   	android:gravity="center_vertical|center_horizontal"
 		android:textAppearance="?android:attr/textAppearanceLarge"
-		android:textColor="#ffffff"
 		android:text="@string/nowplaying_title"
 	
 				/>
