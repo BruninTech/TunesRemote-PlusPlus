@@ -41,7 +41,6 @@
             android:forceDarkAllowed="false"
             android:theme="@style/AppTheme">
         <service android:name=".BackendService"/>
-        <service android:name=".util.NotificationService"/>
 
         <activity
                 android:name=".ControlActivity"
@@ -107,11 +106,6 @@
                 android:configChanges="keyboardHidden|screenSize|orientation">
         </activity>
 
-        <receiver android:name=".util.LockscreenReceiver" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MEDIA_BUTTON"/>
-            </intent-filter>
-        </receiver>
     </application>
 
 </manifest>

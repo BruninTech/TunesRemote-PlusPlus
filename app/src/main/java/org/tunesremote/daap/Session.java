@@ -37,7 +37,7 @@ public class Session {
 	public final static String TAG = Session.class.toString();
 
 	private final String host;
-	private Status singleton = null, notification = null;
+	private Status singleton = null;
 	public String sessionId;
 	public long databaseId, radioDatabaseId, musicId, libraryId; 
 	public String databasePersistentId, radioPersistentId;
@@ -121,12 +121,6 @@ public class Session {
 		return singleton;
 	}
 
-	public Status notificationStatus(Handler handler) {
-		if (notification == null || notification.destroyThread.get())
-			notification = this.createStatus(handler);
-		return notification;
-	}
-
 	public String getRequestBase() {
 		return String.format("http://%s:3689", host);
 	}
@@ -138,18 +132,9 @@ public class Session {
 		}
 	}
 
-	public void purgeNotificationStatus() {
-		if (notification != null) {
-			notification.destroy();
-			notification = null;
-		}
-	}
-
 	protected void notifyStatus() {
 		if (singleton != null)
 			singleton.fetchUpdate();
-		if (notification != null)
-			notification.fetchUpdate();
 	}
 
 	// some control helper functions

@@ -34,7 +34,6 @@ import org.tunesremote.daap.Session;
 import org.tunesremote.daap.Speaker;
 import org.tunesremote.daap.Status;
 import org.tunesremote.util.Helper;
-import org.tunesremote.util.NotificationService;
 import org.tunesremote.util.ThreadExecutor;
 
 import android.annotation.SuppressLint;
@@ -51,7 +50,7 @@ import android.content.SharedPreferences;
 import android.content.SharedPreferences.Editor;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
-import android.support.v4.content.ContextCompat;
+import androidx.core.content.ContextCompat;
 import android.gesture.Gesture;
 import android.gesture.GestureLibraries;
 import android.gesture.GestureLibrary;
@@ -185,8 +184,6 @@ public class ControlActivity extends Activity implements GestureOverlayView.OnGe
                      statusUpdate.sendEmptyMessage(Status.UPDATE_SPEAKERS);
                      statusUpdate.sendEmptyMessage(Status.UPDATE_TRACK);
 
-                     if (settings.getBoolean("notification", false))
-                        ControlActivity.this.startService(new Intent(ControlActivity.this, NotificationService.class));
                   }
                } catch (Throwable e) {
                   Log.e(TAG, "onServiceConnected:" + e);
@@ -763,7 +760,7 @@ public class ControlActivity extends Activity implements GestureOverlayView.OnGe
 
    /**
     * Use to check the repeat status and button state, without altering it
-    * unlike {@link checkSetRepeat()}
+    * unlike {@link #checkSetRepeat()}
     */
    protected void checkRepeat() {
 

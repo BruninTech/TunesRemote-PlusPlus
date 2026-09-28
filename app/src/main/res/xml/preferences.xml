@@ -105,13 +105,5 @@
                 />
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="Experimental features">
-
-        <CheckBoxPreference
-                android:defaultValue="false"
-                android:key="@string/pref_notify"
-                android:summary="Display a notification in the status bar"
-                android:title="Enable notification"/>
-    </PreferenceCategory>
 
 </PreferenceScreen>

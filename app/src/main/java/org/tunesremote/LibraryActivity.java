@@ -118,7 +118,7 @@ public class LibraryActivity extends Activity implements ServiceListener, ClickS
 
       });
       // figure out our wifi address, otherwise bail
-      WifiManager wifi = (WifiManager) LibraryActivity.this.getSystemService(Context.WIFI_SERVICE);
+      WifiManager wifi = (WifiManager) LibraryActivity.this.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
 
       WifiInfo wifiinfo = wifi.getConnectionInfo();
       int intaddr = wifiinfo.getIpAddress();
@@ -302,7 +302,7 @@ public class LibraryActivity extends Activity implements ServiceListener, ClickS
     */
    public void checkWifiState() {
 
-      WifiManager wifi = (WifiManager) getSystemService(Context.WIFI_SERVICE);
+      WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
       int intaddr = wifi.getConnectionInfo().getIpAddress();
 
       View header = adapter.footerView;

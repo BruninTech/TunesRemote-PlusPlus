@@ -35,8 +35,9 @@ android {
 }
 
 dependencies {
-    // TunesRemote's Fragment code still uses the old android.support.v4.* package
-    // names (not androidx.*), so pin the last classic support-library release
-    // rather than the AndroidX artifacts, which use different import paths.
-    implementation 'com.android.support:support-v4:28.0.0'
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+
+    implementation 'androidx.core:core:1.12.0'
+    implementation 'androidx.fragment:fragment:1.6.2'
+    implementation 'androidx.viewpager:viewpager:1.0.0'
 }

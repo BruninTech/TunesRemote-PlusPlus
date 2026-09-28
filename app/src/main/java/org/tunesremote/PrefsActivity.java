@@ -25,51 +25,14 @@
  */
 package org.tunesremote;
 
-import android.app.AlertDialog;
-import android.app.Dialog;
-import android.content.DialogInterface;
 import android.os.Bundle;
-import android.preference.CheckBoxPreference;
-import android.preference.Preference;
 import android.preference.PreferenceActivity;
 
-public class PrefsActivity extends PreferenceActivity implements
-		Preference.OnPreferenceChangeListener {
-
-	CheckBoxPreference notification;
-
-	String notifyExplain;
+public class PrefsActivity extends PreferenceActivity {
 
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
 		addPreferencesFromResource(R.xml.preferences);
-
-		notification = (CheckBoxPreference) findPreference(getString(R.string.pref_notify));
-		notification.setOnPreferenceChangeListener(this);
-
-	}
-
-	@Override
-	public boolean onPreferenceChange(Preference preference, Object o) {
-		if ((Boolean) o) {
-			showDialog(0);
-		}
-		return true;
-	}
-
-	@Override
-	public Dialog onCreateDialog(int id) {
-		AlertDialog.Builder builder = new AlertDialog.Builder(this);
-		builder.setTitle(R.string.notify_dialog_title)
-				.setMessage(R.string.notify_dialog_explain)
-				.setPositiveButton("OK", new DialogInterface.OnClickListener() {
-
-					@Override
-					public void onClick(DialogInterface dialog, int which) {
-						dialog.dismiss();
-					}
-				});
-		return builder.create();
 	}
 }

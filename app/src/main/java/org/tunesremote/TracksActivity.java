@@ -35,6 +35,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.os.*;
 import android.util.DisplayMetrics;
+import androidx.core.content.ContextCompat;
 import android.util.Log;
 import android.view.*;
 import android.view.MenuItem.OnMenuItemClickListener;
@@ -369,8 +370,8 @@ public class TracksActivity extends BaseBrowseActivity {
 				// highlight the current track playing
 				if (currentTrackId == trackId) {
 					Log.e(TAG, "Track Ids match! = " + trackId);
-					txtTitle.setTextColor(Color.BLUE);
-					txtLength.setTextColor(Color.BLUE);
+					txtTitle.setTextColor(ContextCompat.getColor(context, R.color.highlight));
+					txtLength.setTextColor(ContextCompat.getColor(context, R.color.highlight));
 				} else {
 					txtTitle.setTextColor(Color.WHITE);
 					txtLength.setTextColor(Color.WHITE);
