@@ -34,19 +34,24 @@ import javax.jmdns.ServiceInfo;
 import org.tunesremote.daap.PairingServer;
 import org.tunesremote.util.ThreadExecutor;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Message;
-import android.telephony.TelephonyManager;
+import android.provider.Settings;
 import android.util.Log;
 
 public class PairingActivity extends Activity {
 
    public final static String TAG = PairingActivity.class.toString();
+   private static final String PREFS_NAME = "pairing";
+   private static final String PREF_DEVICE_ID = "device_id";
+   private static final String INVALID_ANDROID_ID = "9774d56d682e549c";
 
    private volatile PairingServer pairingServer;
    private ServiceInfo pairservice;
@@ -92,27 +97,40 @@ public class PairingActivity extends Activity {
       values.put("txtvers", "1");
       values.put("Pair", "0000000000000001");
 
-      String deviceId = "0000000000000000000000000000000000000006";
-      try {
-         // generate unique 40 digit device ID which is what the iPhone does
-         final TelephonyManager tm = (TelephonyManager) getBaseContext().getSystemService(Context.TELEPHONY_SERVICE);
-         final String tmDevice, tmSerial, androidId;
-         tmDevice = "" + tm.getDeviceId();
-         tmSerial = "" + tm.getSimSerialNumber();
-         androidId = ""
-                  + android.provider.Settings.Secure.getString(getContentResolver(),
-                           android.provider.Settings.Secure.ANDROID_ID);
-
-         final UUID deviceUuid = new UUID(androidId.hashCode(), ((long) tmDevice.hashCode() << 32)
-                  | tmSerial.hashCode());
-         deviceId = deviceUuid.toString();
-      } catch (Exception ex) {
-         Log.w(TAG, ex);
-      }
+      String deviceId = getOrCreateDeviceId();
 
       // NOTE: this "Pair" above is *not* the guid--we generate and return that
       // in PairingServer
       pairservice = ServiceInfo.create(LibraryActivity.REMOTE_TYPE, deviceId, PairingServer.PORT, 0, 0, values);
+   }
+
+   @SuppressLint("HardwareIds")
+   private String getOrCreateDeviceId() {
+      try {
+         String androidId = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+         if (androidId != null) {
+            androidId = androidId.trim();
+            if (!androidId.isEmpty() && !INVALID_ANDROID_ID.equalsIgnoreCase(androidId)) {
+               return androidId;
+            }
+         }
+      } catch (Exception ex) {
+         Log.w(TAG, ex);
+      }
+
+      try {
+         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+         String storedId = prefs.getString(PREF_DEVICE_ID, null);
+         if (storedId != null && !storedId.trim().isEmpty()) {
+            return storedId;
+         }
+         String generatedId = UUID.randomUUID().toString();
+         prefs.edit().putString(PREF_DEVICE_ID, generatedId).apply();
+         return generatedId;
+      } catch (Exception ex) {
+         Log.w(TAG, ex);
+         return UUID.randomUUID().toString();
+      }
    }
 
    @Override
