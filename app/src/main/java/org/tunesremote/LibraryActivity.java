@@ -106,7 +106,7 @@ public class LibraryActivity extends Activity implements ServiceListener, ClickS
    // the pairing activity if failed
    protected void startProbe() throws Exception {
 
-      if (zeroConf != null)
+      if (zeroConf != null || mLock != null)
          LibraryActivity.this.stopProbe();
 
       runOnUiThread(new Runnable() {
@@ -136,9 +136,14 @@ public class LibraryActivity extends Activity implements ServiceListener, ClickS
          mLock.setReferenceCounted(true);
          mLock.acquire();
 
-         zeroConf = JmDNS.create(addr, HOSTNAME);
-         zeroConf.addServiceListener(TOUCH_ABLE_TYPE, LibraryActivity.this);
-         zeroConf.addServiceListener(DACP_TYPE, LibraryActivity.this);
+         try {
+            zeroConf = JmDNS.create(addr, HOSTNAME);
+            zeroConf.addServiceListener(TOUCH_ABLE_TYPE, LibraryActivity.this);
+            zeroConf.addServiceListener(DACP_TYPE, LibraryActivity.this);
+         } catch (Exception e) {
+            stopProbe();
+            throw e;
+         }
 
       } else
          checkWifiState();
@@ -146,23 +151,34 @@ public class LibraryActivity extends Activity implements ServiceListener, ClickS
    }
 
    protected void stopProbe() {
-      zeroConf.removeServiceListener(TOUCH_ABLE_TYPE, this);
-      zeroConf.removeServiceListener(DACP_TYPE, this);
+      final JmDNS oldZeroConf;
+      final MulticastLock oldLock;
+      synchronized (LibraryActivity.class) {
+         oldZeroConf = zeroConf;
+         zeroConf = null;
+         oldLock = mLock;
+         mLock = null;
+      }
 
-      ThreadExecutor.runTask(new Runnable() {
+      if (oldZeroConf != null) {
+         oldZeroConf.removeServiceListener(TOUCH_ABLE_TYPE, this);
+         oldZeroConf.removeServiceListener(DACP_TYPE, this);
 
-         public void run() {
-            try {
-               zeroConf.close();
-               zeroConf = null;
-            } catch (IOException e) {
-               Log.d(TAG, String.format("ZeroConf Error: %s", e.getMessage()));
+         ThreadExecutor.runTask(new Runnable() {
+
+            public void run() {
+               try {
+                  oldZeroConf.close();
+               } catch (IOException e) {
+                  Log.d(TAG, String.format("ZeroConf Error: %s", e.getMessage()));
+               }
             }
-         }
-      });
+         });
+      }
 
-      mLock.release();
-      mLock = null;
+      if (oldLock != null && oldLock.isHeld()) {
+         oldLock.release();
+      }
    }
 
    public static JmDNS getZeroConf() {
@@ -525,11 +541,15 @@ public class LibraryActivity extends Activity implements ServiceListener, ClickS
          boolean result = false;
          try {
             Log.d(TAG, String.format("DNS Name: %s", library));
-            ServiceInfo serviceInfo = getZeroConf().getServiceInfo(TOUCH_ABLE_TYPE, library);
+            final JmDNS zc = getZeroConf();
+            if (zc == null) {
+               return result;
+            }
+            ServiceInfo serviceInfo = zc.getServiceInfo(TOUCH_ABLE_TYPE, library);
 
             // try and get the DACP type only if we cannot find any touchable
             if (serviceInfo == null) {
-               serviceInfo = getZeroConf().getServiceInfo(DACP_TYPE, library);
+               serviceInfo = zc.getServiceInfo(DACP_TYPE, library);
             }
 
             if (serviceInfo == null) {
