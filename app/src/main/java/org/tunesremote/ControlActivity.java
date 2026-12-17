@@ -50,6 +50,7 @@ import android.content.SharedPreferences;
 import android.content.SharedPreferences.Editor;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import android.gesture.Gesture;
 import android.gesture.GestureLibraries;
@@ -112,6 +113,9 @@ public class ControlActivity extends Activity implements GestureOverlayView.OnGe
    public final static long CACHE_TIME = 10000;
    public final static String EULA = "eula";
    public final static int RESULT_CODE_NOWPLAYINGPLAYLIST = 100;
+   private static final int REQUEST_READ_PHONE_STATE = 101;
+   private static final String PREF_READ_PHONE_STATE_REQUESTED = "read_phone_state_requested";
+   private boolean phoneStateListening = false;
 
    protected static BackendService backend;
    protected static Session session;
@@ -307,19 +311,22 @@ public class ControlActivity extends Activity implements GestureOverlayView.OnGe
          if (ControlActivity.this.autoPause) {
             switch (state) {
                case android.telephony.TelephonyManager.CALL_STATE_IDLE:
-                  if (wasPlaying && session != null && ControlActivity.status.getPlayStatus() == Status.STATE_PAUSED) {
+                  if (wasPlaying && session != null && ControlActivity.status != null
+                          && ControlActivity.status.getPlayStatus() == Status.STATE_PAUSED) {
                      session.controlPlay();
                      wasPlaying = false;
                   }
                   break;
                case android.telephony.TelephonyManager.CALL_STATE_OFFHOOK:
-                  if (session != null && ControlActivity.status.getPlayStatus() == Status.STATE_PLAYING) {
+                  if (session != null && ControlActivity.status != null
+                          && ControlActivity.status.getPlayStatus() == Status.STATE_PLAYING) {
                      session.controlPause();
                      wasPlaying = true;
                   }
                   break;
                case android.telephony.TelephonyManager.CALL_STATE_RINGING:
-                  if (session != null && ControlActivity.status.getPlayStatus() == Status.STATE_PLAYING) {
+                  if (session != null && ControlActivity.status != null
+                          && ControlActivity.status.getPlayStatus() == Status.STATE_PLAYING) {
                      session.controlPause();
                      wasPlaying = true;
                   }
@@ -400,21 +407,71 @@ public class ControlActivity extends Activity implements GestureOverlayView.OnGe
       // backend for this activity
       this.bindService(service, connection, Context.BIND_AUTO_CREATE);
 
-      android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) ControlActivity.this
-              .getSystemService(android.content.Context.TELEPHONY_SERVICE);
-
-      // READ_PHONE_STATE is a dangerous (runtime) permission on Android 6+.
-      // Without an explicit runtime grant, TelephonyManager.listen() throws
-      // a SecurityException and crashes the whole activity. The auto-pause-
-      // on-call feature is nice-to-have, not essential, so just skip it
-      // when the permission isn't granted instead of crashing.
-      if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.READ_PHONE_STATE)
-              == PackageManager.PERMISSION_GRANTED) {
-         tm.listen(psListener, android.telephony.PhoneStateListener.LISTEN_CALL_STATE);
+      if (this.autoPause) {
+         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.READ_PHONE_STATE)
+                 == PackageManager.PERMISSION_GRANTED) {
+            registerPhoneStateListener();
+         } else if (this.agreed && !this.prefs.getBoolean(PREF_READ_PHONE_STATE_REQUESTED, false)) {
+            this.prefs.edit().putBoolean(PREF_READ_PHONE_STATE_REQUESTED, true).apply();
+            ActivityCompat.requestPermissions(this,
+                    new String[] { android.Manifest.permission.READ_PHONE_STATE },
+                    REQUEST_READ_PHONE_STATE);
+         } else {
+            Log.w(TAG, "READ_PHONE_STATE not granted, skipping auto-pause-on-call feature");
+         }
       } else {
-         Log.w(TAG, "READ_PHONE_STATE not granted, skipping auto-pause-on-call feature");
+         unregisterPhoneStateListener();
       }
 
+   }
+
+   private void registerPhoneStateListener() {
+      if (phoneStateListening) {
+         return;
+      }
+      if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.READ_PHONE_STATE)
+              != PackageManager.PERMISSION_GRANTED) {
+         return;
+      }
+      android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+      if (tm != null) {
+         try {
+            tm.listen(psListener, android.telephony.PhoneStateListener.LISTEN_CALL_STATE);
+            phoneStateListening = true;
+         } catch (SecurityException se) {
+            Log.w(TAG, "Unable to register phone state listener", se);
+         }
+      }
+   }
+
+   private void unregisterPhoneStateListener() {
+      if (!phoneStateListening) {
+         return;
+      }
+      android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+      if (tm != null) {
+         try {
+            tm.listen(psListener, android.telephony.PhoneStateListener.LISTEN_NONE);
+         } catch (Exception ex) {
+            Log.w(TAG, "Unable to unregister phone state listener", ex);
+         }
+      }
+      phoneStateListening = false;
+   }
+
+   @Override
+   public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+      if (requestCode == REQUEST_READ_PHONE_STATE) {
+         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            if (this.autoPause) {
+               registerPhoneStateListener();
+            }
+         } else {
+            Log.w(TAG, "READ_PHONE_STATE permission denied, auto-pause-on-call disabled");
+         }
+         return;
+      }
+      super.onRequestPermissionsResult(requestCode, permissions, grantResults);
    }
 
    @Override
@@ -422,6 +479,8 @@ public class ControlActivity extends Activity implements GestureOverlayView.OnGe
       super.onStop();
       Log.w(TAG, "Stopping TunesRemote...");
       try {
+         unregisterPhoneStateListener();
+
          if (session != null) {
             session.purgeSingletonStatus();
          }
@@ -437,6 +496,8 @@ public class ControlActivity extends Activity implements GestureOverlayView.OnGe
       super.onDestroy();
       Log.w(TAG, "Destroying TunesRemote...");
       try {
+         unregisterPhoneStateListener();
+
          if (session != null) {
             session.purgeSingletonStatus();
             session.logout();
