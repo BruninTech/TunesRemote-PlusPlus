@@ -22,6 +22,18 @@ From the repository root:
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
+## Downloads
+
+Debug APKs (`TunesRemote++-debug-apk`) are automatically built on every push to `master` and can be downloaded from the **Actions** tab on GitHub.
+
+## AI Credits
+
+AI tools and models used to build this fork:
+
+- Sonnet 5 (medium) — Claude Desktop (free plan)
+- Sonnet 5.5 (medium and high) — Claude Desktop (free plan)
+- Gemini 4 Neon (high) — Google Antigravity CLI (`agy`)
+
 ## License & Credits
 
 Licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for the full text.
