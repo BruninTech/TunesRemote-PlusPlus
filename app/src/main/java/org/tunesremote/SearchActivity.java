@@ -368,16 +368,18 @@ public class SearchActivity extends Activity {
 				((TextView) convertView.findViewById(android.R.id.text2))
 						.setText(caption);
 
-				// TODO: fetch artwork from local cache
-
-				// start a task to fetch the album art
-				// blank out any current art first
 				int itemId = (int) resp.getNumberLong("miid");
 				ImageView icon = (ImageView) convertView.findViewById(android.R.id.icon);
 				icon.setTag(Integer.valueOf(itemId));
-				icon.setImageBitmap(blank);
 
-				loadPhoto(position, itemId);
+				Bitmap cached = getCachedBitmap(itemId);
+				if (cached != null) {
+					icon.setImageBitmap(cached);
+				} else {
+					// blank out any current art first before loading
+					icon.setImageBitmap(blank);
+					loadPhoto(position, itemId);
+				}
 
 			} catch (Exception e) {
 				Log.d(TAG, String.format("onCreate Error: %s", e.getMessage()));
@@ -417,6 +419,13 @@ public class SearchActivity extends Activity {
 
 	protected SparseArray<SoftReference<Bitmap>> memcache = new SparseArray<SoftReference<Bitmap>>();
 
+	private Bitmap getCachedBitmap(int itemId) {
+		synchronized (memcache) {
+			SoftReference<Bitmap> ref = memcache.get(itemId);
+			return ref != null ? ref.get() : null;
+		}
+	}
+
 	private void loadPhoto(final int position, final int itemId) {
 		ThreadExecutor.runTask(new Runnable() {
 			@Override
@@ -424,12 +433,7 @@ public class SearchActivity extends Activity {
 				Bitmap bitmap = null;
 				try {
 					// first check if we have an in-memory cache of this bitmap
-					synchronized (memcache) {
-						SoftReference<Bitmap> ref = memcache.get(itemId);
-						if (ref != null) {
-							bitmap = ref.get();
-						}
-					}
+					bitmap = getCachedBitmap(itemId);
 
 					if (bitmap == null) {
 						final SearchAdapter currentAdapter = adapter;
