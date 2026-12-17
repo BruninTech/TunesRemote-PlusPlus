@@ -32,7 +32,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.os.*;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
 import androidx.fragment.app.ListFragment;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -42,11 +46,13 @@ import android.view.animation.AnimationUtils;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.ImageView;
+import android.widget.ListView;
 import android.widget.TextView;
 import org.tunesremote.LibraryBrowseActivity.ConnectionListener;
 import org.tunesremote.daap.RequestHelper;
 import org.tunesremote.daap.Response;
 import org.tunesremote.util.Helper;
+import org.tunesremote.util.ThreadExecutor;
 
 import java.lang.ref.SoftReference;
 import java.text.Normalizer;
@@ -64,6 +70,7 @@ public class AllAlbumsListFragment extends ListFragment implements
 	Bitmap blank;
 
 	protected int imageSize = 66;
+	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
 	@Override
 	public void onCreate(Bundle saved) {
@@ -288,10 +295,13 @@ public class AllAlbumsListFragment extends ListFragment implements
 						.setText(caption);
 
 				// go load image art
-				((ImageView) convertView.findViewById(android.R.id.icon))
-						.setImageBitmap(blank);
-				new LoadPhotoTask().execute(Integer.valueOf(position),
-						Integer.valueOf((int) child.getNumberLong("miid")));
+				int itemId = (int) child.getNumberLong("miid");
+				ImageView icon = (ImageView) convertView.findViewById(android.R.id.icon);
+				icon.clearAnimation();
+				icon.setVisibility(View.VISIBLE);
+				icon.setTag(Integer.valueOf(itemId));
+				icon.setImageBitmap(blank);
+				loadPhoto(position, itemId);
 			} catch (Exception e) {
 				Log.w(TAG, "getView:" + e.getMessage());
 			}
@@ -304,93 +314,116 @@ public class AllAlbumsListFragment extends ListFragment implements
 
 	protected SparseArray<SoftReference<Bitmap>> memcache = new SparseArray<SoftReference<Bitmap>>();
 
-	private class LoadPhotoTask extends AsyncTask<Object, Void, Object[]> {
-		@Override
-		public Object[] doInBackground(Object... params) {
+	private void loadPhoto(final int position, final int itemId) {
+		ThreadExecutor.runTask(new Runnable() {
+			@Override
+			public void run() {
+				boolean stored = false;
+				Bitmap bitmap = null;
+				try {
+					// first check if we have an in-memory cache of this bitmap
+					synchronized (memcache) {
+						SoftReference<Bitmap> ref = memcache.get(itemId);
+						if (ref != null) {
+							bitmap = ref.get();
+							stored = true;
+						}
+					}
 
-			Integer position = (Integer) params[0];
-			Integer itemid = (Integer) params[1];
-			boolean stored = false;
+					if (bitmap != null) {
+						Log.d(TAG, String.format("MEMORY cache hit for %d", itemId));
+					} else {
+						final LibraryBrowseActivity currentHost = host;
+						if (currentHost == null || currentHost.session == null) {
+							return;
+						}
 
-			Bitmap bitmap = null;
-			try {
+						// fetch the album cover from itunes
+						byte[] raw = RequestHelper.request(String.format(
+								"%s/databases/%d/groups/%d/extra_data/artwork?session-id=%s&mw="
+										+ imageSize + "&mh=" + imageSize
+										+ "&group-type=albums",
+								currentHost.session.getRequestBase(),
+								currentHost.session.databaseId, itemId,
+								currentHost.session.sessionId), false);
+						if (raw != null && raw.length > 0) {
+							bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+						}
 
-				// first check if we have an in-memory cache of this bitmap
-				if (memcache.get(itemid) != null) {
-					bitmap = memcache.get(itemid).get();
-					stored = true;
+						// if SOMEHOW (404, etc) this image was still null, then
+						// save as blank
+						if (bitmap == null) {
+							bitmap = blank;
+						}
+
+						if (bitmap != null) {
+							synchronized (memcache) {
+								memcache.remove(itemId);
+								memcache.put(itemId, new SoftReference<Bitmap>(bitmap));
+							}
+						}
+					}
+				} catch (Exception e) {
+					Log.w(TAG, "loadPhoto:" + e.getMessage());
 				}
 
-				if (bitmap != null) {
-					Log.d(TAG,
-							String.format("MEMORY cache hit for %s",
-									itemid.toString()));
-				} else {
-
-					// fetch the album cover from itunes
-					byte[] raw = RequestHelper.request(String.format(
-							"%s/databases/%d/groups/%d/extra_data/artwork?session-id=%s&mw="
-									+ imageSize + "&mh=" + imageSize
-									+ "&group-type=albums",
-							host.session.getRequestBase(),
-							host.session.databaseId, itemid,
-							host.session.sessionId), false);
-					bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length);
-
-					// if SOMEHOW (404, etc) this image was still null, then
-					// save as
-					// blank
-					if (bitmap == null)
-						bitmap = blank;
-
-					// try removing any stale references
-					memcache.remove(itemid);
-					memcache.put(itemid, new SoftReference<Bitmap>(bitmap));
+				if (bitmap == null) {
+					return;
 				}
-			} catch (Exception e) {
-				Log.w(TAG, "LoadPhotoTask:" + e.getMessage());
+
+				final Bitmap finalBitmap = bitmap;
+				final boolean fromCache = stored;
+				mainHandler.post(new Runnable() {
+					@Override
+					public void run() {
+						try {
+							if (!isAdded() || getView() == null || getActivity() == null) {
+								return;
+							}
+
+							ListView lv = getListView();
+							if (lv == null) {
+								return;
+							}
+
+							int firstVisible = lv.getFirstVisiblePosition();
+							int lastVisible = lv.getLastVisiblePosition();
+							if (position < firstVisible || position > lastVisible) {
+								return;
+							}
+
+							int visible = position - firstVisible;
+							View view = lv.getChildAt(visible);
+							if (view == null) {
+								return;
+							}
+							ImageView v = (ImageView) view.findViewById(android.R.id.icon);
+							if (v == null) {
+								return;
+							}
+							Object tag = v.getTag();
+							if (!(tag instanceof Integer) || ((Integer) tag).intValue() != itemId) {
+								return;
+							}
+
+							if (!fromCache) {
+								v.setVisibility(View.INVISIBLE);
+							} else {
+								v.setVisibility(View.VISIBLE);
+							}
+							v.setImageBitmap(finalBitmap);
+							if (!fromCache) {
+								v.startAnimation(AnimationUtils.loadAnimation(
+										getActivity(), R.anim.fade_up));
+							}
+						} catch (Exception e) {
+							// we probably ran into an item thats now collapsed, just ignore
+							Log.d(TAG, "end:" + e.getMessage());
+						}
+					}
+				});
 			}
-
-			return new Object[]{position, bitmap, stored};
-		}
-
-		@Override
-		protected void onPostExecute(Object[] result) {
-			try {
-				if (result == null) {
-					return;
-				}
-				// update gui to show the newly-fetched albumart
-				final int position = ((Integer) result[0]).intValue();
-				final Bitmap bitmap = (Bitmap) result[1];
-				final boolean stored = (Boolean) result[2];
-
-				// skip if bitmap wasnt found
-				if (bitmap == null)
-					return;
-
-				// skip updating this item if outside of bounds
-				if (position < getListView().getFirstVisiblePosition()
-						|| position > getListView().getLastVisiblePosition())
-					return;
-
-				// find actual position and update view
-				int visible = position
-						- getListView().getFirstVisiblePosition();
-				View view = getListView().getChildAt(visible);
-				ImageView v = (ImageView) view.findViewById(android.R.id.icon);
-				if (!stored)
-					v.setVisibility(View.INVISIBLE);
-				v.setImageBitmap(bitmap);
-				if (!stored)
-					v.startAnimation(AnimationUtils.loadAnimation(
-							getActivity(), R.anim.fade_up));
-
-			} catch (Exception e) {
-				// we probably ran into an item thats now collapsed, just ignore
-				Log.d(TAG, "end:" + e.getMessage());
-			}
-		}
+		});
 	}
 
 }

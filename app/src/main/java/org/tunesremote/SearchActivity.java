@@ -33,7 +33,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.graphics.Bitmap;
-import android.os.*;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
 import android.provider.SearchRecentSuggestions;
 import android.util.Log;
 import android.util.SparseArray;
@@ -66,6 +70,7 @@ public class SearchActivity extends Activity {
 	protected ListView list;
 	protected SearchAdapter adapter;
 	protected Bitmap blank;
+	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
 	public ServiceConnection connection = new ServiceConnection() {
 		public void onServiceConnected(ComponentName className,
@@ -152,9 +157,11 @@ public class SearchActivity extends Activity {
 		super.onStop();
 		try {
 			this.unbindService(connection);
-			synchronized (adapter.scrollWait) {
-				adapter.scrolling = false;
-				adapter.scrollWait.notifyAll();
+			if (adapter != null) {
+				synchronized (adapter.scrollWait) {
+					adapter.scrolling = false;
+					adapter.scrollWait.notifyAll();
+				}
 			}
 		} catch (Exception e) {
 			Log.e(TAG, "SearchActivity OnStop Exception:" + e.getMessage());
@@ -363,13 +370,14 @@ public class SearchActivity extends Activity {
 
 				// TODO: fetch artwork from local cache
 
-				// start a usertask to fetch the album art
+				// start a task to fetch the album art
 				// blank out any current art first
-				((ImageView) convertView.findViewById(android.R.id.icon))
-						.setImageBitmap(blank);
+				int itemId = (int) resp.getNumberLong("miid");
+				ImageView icon = (ImageView) convertView.findViewById(android.R.id.icon);
+				icon.setTag(Integer.valueOf(itemId));
+				icon.setImageBitmap(blank);
 
-				new LoadPhotoTask().execute(Integer.valueOf(position),
-						Integer.valueOf((int) resp.getNumberLong("miid")));
+				loadPhoto(position, itemId);
 
 			} catch (Exception e) {
 				Log.d(TAG, String.format("onCreate Error: %s", e.getMessage()));
@@ -409,93 +417,108 @@ public class SearchActivity extends Activity {
 
 	protected SparseArray<SoftReference<Bitmap>> memcache = new SparseArray<SoftReference<Bitmap>>();
 
-	private class LoadPhotoTask extends AsyncTask<Object, Void, Object[]> {
-		@Override
-		public Object[] doInBackground(Object... params) {
+	private void loadPhoto(final int position, final int itemId) {
+		ThreadExecutor.runTask(new Runnable() {
+			@Override
+			public void run() {
+				Bitmap bitmap = null;
+				try {
+					// first check if we have an in-memory cache of this bitmap
+					synchronized (memcache) {
+						SoftReference<Bitmap> ref = memcache.get(itemId);
+						if (ref != null) {
+							bitmap = ref.get();
+						}
+					}
 
-			Integer position = (Integer) params[0];
-			Integer itemid = (Integer) params[1];
+					if (bitmap == null) {
+						final SearchAdapter currentAdapter = adapter;
+						final ListView currentList = list;
+						if (currentAdapter == null || currentList == null) {
+							return;
+						}
 
-			Bitmap bitmap = null;
-			try {
-
-				// first check if we have an in-memory cache of this bitmap
-				if (memcache.get(itemid) != null) {
-					bitmap = memcache.get(itemid).get();
-				}
-
-				if (bitmap == null) {
-
-					// if scrolling, wait until weve finished
-					if (adapter.scrolling) {
-						// Log.w(TAG,
-						// "waiting because someone says were scrolling");
-						synchronized (adapter.scrollWait) {
-							adapter.scrollWait.wait();
+						// if scrolling, wait until weve finished
+						synchronized (currentAdapter.scrollWait) {
+							while (currentAdapter.scrolling && !isFinishing() && !isDestroyed()) {
+								currentAdapter.scrollWait.wait();
+							}
+						}
+						if (isFinishing() || isDestroyed()) {
+							return;
 						}
 
 						// dont bother fetching if weve left screen
-						if (position < list.getFirstVisiblePosition()
-								|| position > list.getLastVisiblePosition()) {
-							// Log.w(TAG, "requested isnt on screen anymore");
-							return new Object[]{};
+						if (position < currentList.getFirstVisiblePosition()
+								|| position > currentList.getLastVisiblePosition()) {
+							return;
 						}
 
+						final Session currentSession = session;
+						if (currentSession == null) {
+							return;
+						}
+
+						// fetch the album cover from itunes
+						bitmap = RequestHelper.requestThumbnail(currentSession, itemId);
+
+						// if SOMEHOW (404, etc) this image was still null, then
+						// save as blank
+						if (bitmap == null) {
+							bitmap = blank;
+						}
+
+						if (bitmap != null) {
+							synchronized (memcache) {
+								memcache.remove(itemId);
+								memcache.put(itemId, new SoftReference<Bitmap>(bitmap));
+							}
+						}
 					}
-
-					// fetch the album cover from itunes
-					bitmap = RequestHelper.requestThumbnail(session, itemid);
-
-					// if SOMEHOW (404, etc) this image was still null, then
-					// save as
-					// blank
-					if (bitmap == null)
-						bitmap = blank;
-
-					// try removing any stale references
-					memcache.remove(itemid);
-					memcache.put(itemid, new SoftReference<Bitmap>(bitmap));
-
+				} catch (Exception e) {
+					Log.d(TAG, String.format("loadPhoto Error: %s", e.getMessage()));
 				}
 
-			} catch (Exception e) {
-				Log.d(TAG, String.format("onCreate Error: %s", e.getMessage()));
+				if (bitmap == null) {
+					return;
+				}
+
+				final Bitmap finalBitmap = bitmap;
+				mainHandler.post(new Runnable() {
+					@Override
+					public void run() {
+						try {
+							if (isFinishing() || isDestroyed() || list == null) {
+								return;
+							}
+
+							int firstVisible = list.getFirstVisiblePosition();
+							int lastVisible = list.getLastVisiblePosition();
+							if (position < firstVisible || position > lastVisible) {
+								return;
+							}
+
+							int visible = position - firstVisible;
+							View view = list.getChildAt(visible);
+							if (view == null) {
+								return;
+							}
+							ImageView icon = (ImageView) view.findViewById(android.R.id.icon);
+							if (icon == null) {
+								return;
+							}
+							Object tag = icon.getTag();
+							if (!(tag instanceof Integer) || ((Integer) tag).intValue() != itemId) {
+								return;
+							}
+							icon.setImageBitmap(finalBitmap);
+						} catch (Exception e) {
+							Log.w(TAG, String.format("loadPhoto UI Error: %s", e.getMessage()));
+						}
+					}
+				});
 			}
-
-			return new Object[]{position, bitmap};
-
-		}
-
-		@Override
-		protected void onPostExecute(Object[] result) {
-			try {
-				if (result == null || result.length == 0)
-					return;
-
-				// update gui to show the newly-fetched albumart
-				int position = ((Integer) result[0]).intValue();
-				Bitmap bitmap = (Bitmap) result[1];
-
-				// skip if bitmap wasnt found
-				if (bitmap == null)
-					return;
-
-				// skip updating this item if outside of bounds
-				if (position < list.getFirstVisiblePosition()
-						|| position > list.getLastVisiblePosition())
-					return;
-
-				// find actual position and update view
-				int visible = position - list.getFirstVisiblePosition();
-				View view = list.getChildAt(visible);
-				((ImageView) view.findViewById(android.R.id.icon))
-						.setImageBitmap(bitmap);
-			} catch (Exception e) {
-				Log.w(TAG, String.format("onPostExecute Error: %s",
-						e.getMessage()));
-			}
-
-		}
+		});
 	}
 
 }

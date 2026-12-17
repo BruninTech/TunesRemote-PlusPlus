@@ -27,6 +27,8 @@ package org.tunesremote.util;
 
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -58,12 +60,26 @@ public class ThreadExecutor {
          return thread;
       }
    };
+   private static final RejectedExecutionHandler sRejectedHandler = new RejectedExecutionHandler() {
+      @Override
+      public void rejectedExecution(Runnable r, ThreadPoolExecutor executor) {
+         Log.w(TAG, "Task rejected: executor queue is full (active=" + executor.getActiveCount()
+                  + ", queued=" + executor.getQueue().size() + ")");
+      }
+   };
    private static final ThreadPoolExecutor sExecutor = new ThreadPoolExecutor(CORE_POOL_SIZE, MAXIMUM_POOL_SIZE,
-            KEEP_ALIVE, TimeUnit.SECONDS, sWorkQueue, sThreadFactory);
+            KEEP_ALIVE, TimeUnit.SECONDS, sWorkQueue, sThreadFactory, sRejectedHandler);
 
    public static void runTask(Runnable task) {
+      if (task == null) {
+         return;
+      }
       Log.d(TAG, String.format("Run Executor Task = %d", sWorkQueue.size()));
-      sExecutor.execute(task);
+      try {
+         sExecutor.execute(task);
+      } catch (RejectedExecutionException e) {
+         Log.w(TAG, "Rejected executor task: " + e.getMessage());
+      }
    }
 
 }

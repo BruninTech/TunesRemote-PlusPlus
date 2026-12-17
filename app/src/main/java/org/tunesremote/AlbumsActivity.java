@@ -32,7 +32,11 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.os.*;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.SparseArray;
@@ -66,6 +70,7 @@ public class AlbumsActivity extends BaseBrowseActivity {
 	protected Animation fadeUp;
 
 	protected int imageSize = 55;
+	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
 	public ServiceConnection connection = new ServiceConnection() {
 		public void onServiceConnected(ComponentName className,
@@ -318,10 +323,11 @@ public class AlbumsActivity extends BaseBrowseActivity {
 							.setText(caption);
 
 					// go load image art
-					((ImageView) convertView.findViewById(android.R.id.icon))
-							.setImageBitmap(blank);
-					new LoadPhotoTask().execute(Integer.valueOf(position),
-							Integer.valueOf((int) child.getNumberLong("miid")));
+					int itemId = (int) child.getNumberLong("miid");
+					ImageView icon = (ImageView) convertView.findViewById(android.R.id.icon);
+					icon.setTag(Integer.valueOf(itemId));
+					icon.setImageBitmap(blank);
+					loadPhoto(position, itemId);
 				}
 			} catch (Exception e) {
 				Log.w(TAG, "getView:" + e.getMessage());
@@ -335,86 +341,101 @@ public class AlbumsActivity extends BaseBrowseActivity {
 
 	protected SparseArray<SoftReference<Bitmap>> memcache = new SparseArray<SoftReference<Bitmap>>();
 
-	private class LoadPhotoTask extends AsyncTask<Object, Void, Object[]> {
-		@Override
-		public Object[] doInBackground(Object... params) {
+	private void loadPhoto(final int position, final int itemId) {
+		ThreadExecutor.runTask(new Runnable() {
+			@Override
+			public void run() {
+				Bitmap bitmap = null;
+				try {
+					// first check if we have an in-memory cache of this bitmap
+					synchronized (memcache) {
+						SoftReference<Bitmap> ref = memcache.get(itemId);
+						if (ref != null) {
+							bitmap = ref.get();
+						}
+					}
 
-			Integer position = (Integer) params[0];
-			Integer itemid = (Integer) params[1];
+					if (bitmap != null) {
+						Log.d(TAG, String.format("MEMORY cache hit for %d", itemId));
+					} else {
+						final Session currentSession = session;
+						if (currentSession == null) {
+							return;
+						}
 
-			Bitmap bitmap = null;
-			try {
+						// fetch the album cover from itunes
+						byte[] raw = RequestHelper.request(String.format(
+								"%s/databases/%d/groups/%d/extra_data/artwork?session-id=%s&mw="
+										+ imageSize + "&mh=" + imageSize
+										+ "&group-type=albums",
+								currentSession.getRequestBase(), currentSession.databaseId,
+								itemId, currentSession.sessionId), false);
+						if (raw != null && raw.length > 0) {
+							bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+						}
 
-				// first check if we have an in-memory cache of this bitmap
-				if (memcache.get(itemid) != null) {
-					bitmap = memcache.get(itemid).get();
+						// if SOMEHOW (404, etc) this image was still null, then
+						// save as blank
+						if (bitmap == null) {
+							bitmap = blank;
+						}
+
+						if (bitmap != null) {
+							synchronized (memcache) {
+								memcache.remove(itemId);
+								memcache.put(itemId, new SoftReference<Bitmap>(bitmap));
+							}
+						}
+					}
+				} catch (Exception e) {
+					Log.w(TAG, "loadPhoto:" + e.getMessage());
 				}
 
-				if (bitmap != null) {
-					Log.d(TAG,
-							String.format("MEMORY cache hit for %s",
-									itemid.toString()));
-				} else {
-
-					// fetch the album cover from itunes
-					byte[] raw = RequestHelper.request(String.format(
-							"%s/databases/%d/groups/%d/extra_data/artwork?session-id=%s&mw="
-									+ imageSize + "&mh=" + imageSize
-									+ "&group-type=albums",
-							session.getRequestBase(), session.databaseId,
-							itemid, session.sessionId), false);
-					bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length);
-
-					// if SOMEHOW (404, etc) this image was still null, then
-					// save as
-					// blank
-					if (bitmap == null)
-						bitmap = blank;
-
-					// try removing any stale references
-					memcache.remove(itemid);
-					memcache.put(itemid, new SoftReference<Bitmap>(bitmap));
+				if (bitmap == null) {
+					return;
 				}
-			} catch (Exception e) {
-				Log.w(TAG, "LoadPhotoTask:" + e.getMessage());
+
+				final Bitmap finalBitmap = bitmap;
+				mainHandler.post(new Runnable() {
+					@Override
+					public void run() {
+						try {
+							if (isFinishing() || isDestroyed() || list == null) {
+								return;
+							}
+
+							int firstVisible = list.getFirstVisiblePosition();
+							int lastVisible = list.getLastVisiblePosition();
+							if (position < firstVisible || position > lastVisible) {
+								return;
+							}
+
+							int visible = position - firstVisible;
+							View view = list.getChildAt(visible);
+							if (view == null) {
+								return;
+							}
+							ImageView v = (ImageView) view.findViewById(android.R.id.icon);
+							if (v == null) {
+								return;
+							}
+							Object tag = v.getTag();
+							if (!(tag instanceof Integer) || ((Integer) tag).intValue() != itemId) {
+								return;
+							}
+
+							v.setVisibility(View.INVISIBLE);
+							v.setImageBitmap(finalBitmap);
+							v.startAnimation(AnimationUtils.loadAnimation(
+									AlbumsActivity.this, R.anim.fade_up));
+						} catch (Exception e) {
+							// we probably ran into an item thats now collapsed, just ignore
+							Log.d(TAG, "end:" + e.getMessage());
+						}
+					}
+				});
 			}
-
-			return new Object[]{position, bitmap};
-		}
-
-		@Override
-		protected void onPostExecute(Object[] result) {
-			try {
-				if (result == null) {
-					return;
-				}
-				// update gui to show the newly-fetched albumart
-				final int position = ((Integer) result[0]).intValue();
-				final Bitmap bitmap = (Bitmap) result[1];
-
-				// skip if bitmap wasnt found
-				if (bitmap == null)
-					return;
-
-				// skip updating this item if outside of bounds
-				if (position < list.getFirstVisiblePosition()
-						|| position > list.getLastVisiblePosition())
-					return;
-
-				// find actual position and update view
-				int visible = position - list.getFirstVisiblePosition();
-				View view = list.getChildAt(visible);
-				ImageView v = (ImageView) view.findViewById(android.R.id.icon);
-				v.setVisibility(View.INVISIBLE);
-				v.setImageBitmap(bitmap);
-				v.startAnimation(AnimationUtils.loadAnimation(
-						AlbumsActivity.this, R.anim.fade_up));
-
-			} catch (Exception e) {
-				// we probably ran into an item thats now collapsed, just ignore
-				Log.d(TAG, "end:" + e.getMessage());
-			}
-		}
+		});
 	}
 
 }

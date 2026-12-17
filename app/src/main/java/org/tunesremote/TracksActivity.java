@@ -33,7 +33,11 @@ import android.content.ServiceConnection;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
-import android.os.*;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
 import android.util.DisplayMetrics;
 import androidx.core.content.ContextCompat;
 import android.util.Log;
@@ -63,6 +67,7 @@ public class TracksActivity extends BaseBrowseActivity {
 	protected String artist, albumid, playlistId, playlistPersistentId;
 	protected int albumCoverId = 0;
 	protected int coverSize = 150;
+	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
 	public ServiceConnection connection = new ServiceConnection() {
 		public void onServiceConnected(ComponentName className, final IBinder service) {
@@ -87,8 +92,9 @@ public class TracksActivity extends BaseBrowseActivity {
 							library.readAllTracks(artist, adapter);
 						else {
 							library.readTracks(albumid, adapter);
-							TracksActivity.this.albumCoverId = getIntent().getIntExtra("miid", 0);
-							new LoadPhotoTask().execute(getIntent().getIntExtra("miid", 0));
+							int coverId = getIntent().getIntExtra("miid", 0);
+							TracksActivity.this.albumCoverId = coverId;
+							loadPhoto(coverId);
 						}
 
 					} catch (Exception e) {
@@ -393,48 +399,55 @@ public class TracksActivity extends BaseBrowseActivity {
 
 	}
 
-	private class LoadPhotoTask extends AsyncTask<Integer, Void, Bitmap> {
+	private void loadPhoto(final int itemId) {
+		ThreadExecutor.runTask(new Runnable() {
+			@Override
+			public void run() {
+				Bitmap bitmap = null;
+				try {
+					final Session currentSession = session;
+					if (currentSession == null) {
+						return;
+					}
 
-		@Override
-		public Bitmap doInBackground(Integer... params) {
-
-			Bitmap bitmap = null;
-			try {
-
-				// fetch the album cover from itunes
-				byte[] raw = RequestHelper.request(String.format(
-						"%s/databases/%d/groups/%d/extra_data/artwork?session-id=%s&mw=" + coverSize + "&mh=" + coverSize
-								+ "&group-type=albums", session.getRequestBase(), session.databaseId, params[0],
-						session.sessionId), false);
-				bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length);
-
-				// if SOMEHOW (404, etc) this image was still null, then
-				// save as
-				// blank
-
-			} catch (Exception e) {
-				Log.w(TAG, "LoadPhotoTask:" + e.getMessage());
-			}
-
-			return bitmap;
-		}
-
-		@Override
-		protected void onPostExecute(Bitmap result) {
-			try {
-
-				if (result != null) {
-					ImageView v = (ImageView) findViewById(R.id.album_cover);
-					v.setImageBitmap(result);
-					Animation anim = AnimationUtils.loadAnimation(TracksActivity.this, R.anim.fade_up);
-					v.startAnimation(anim);
+					// fetch the album cover from itunes
+					byte[] raw = RequestHelper.request(String.format(
+							"%s/databases/%d/groups/%d/extra_data/artwork?session-id=%s&mw=" + coverSize + "&mh=" + coverSize
+									+ "&group-type=albums", currentSession.getRequestBase(), currentSession.databaseId, itemId,
+							currentSession.sessionId), false);
+					if (raw != null && raw.length > 0) {
+						bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+					}
+				} catch (Exception e) {
+					Log.w(TAG, "loadPhoto:" + e.getMessage());
 				}
 
-			} catch (Exception e) {
-				// we probably ran into an item thats now collapsed, just ignore
-				Log.d(TAG, "end:" + e.getMessage());
+				if (bitmap == null) {
+					return;
+				}
+
+				final Bitmap finalBitmap = bitmap;
+				mainHandler.post(new Runnable() {
+					@Override
+					public void run() {
+						try {
+							if (isFinishing() || isDestroyed() || itemId != TracksActivity.this.albumCoverId) {
+								return;
+							}
+							ImageView v = (ImageView) findViewById(R.id.album_cover);
+							if (v != null) {
+								v.setImageBitmap(finalBitmap);
+								Animation anim = AnimationUtils.loadAnimation(TracksActivity.this, R.anim.fade_up);
+								v.startAnimation(anim);
+							}
+						} catch (Exception e) {
+							// we probably ran into an item thats now collapsed, just ignore
+							Log.d(TAG, "end:" + e.getMessage());
+						}
+					}
+				});
 			}
-		}
+		});
 	}
 
 	@Override
